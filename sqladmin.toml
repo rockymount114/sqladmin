@@ -1,0 +1,11 @@
+default_profile = "default"
+output_format = "human"
+
+[profiles.default]
+server = "localhost"
+port = 1433
+database = "master"
+username = "sa"
+trust_cert = true
+encrypt = false
+timeout_seconds = 30
