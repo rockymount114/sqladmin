@@ -41,26 +41,55 @@ cargo build --release
 
 ---
 
-## Getting Started
+## Getting Started & Usage Guide
 
-### 1. Configuration Setup
+Follow these step-by-step instructions to manage your Microsoft SQL Server database using `sqladmin`.
 
-Initialize a default `sqladmin.toml` configuration file:
+### Step 1: Make `sqladmin` Accessible
+
+After building the release version (`cargo build --release`), your binary is compiled at `target/release/sqladmin`. You can run it directly or make it system-wide:
+
+```bash
+# Option A: Install binary system-wide (requires sudo)
+sudo cp target/release/sqladmin /usr/local/bin/
+
+# Option B: Add shell alias
+alias sqladmin="$(pwd)/target/release/sqladmin"
+
+# Verify binary version
+sqladmin --version
+```
+
+---
+
+### Step 2: Connection & Profile Configuration
+
+`sqladmin` can connect using CLI flags, environment variables, or stored profile configurations.
+
+#### Method A: Interactive / Command-Line Flags
+Pass your target connection parameters directly to commands:
+- `-S, --server <HOST>`: SQL Server hostname or IP address (e.g., `127.0.0.1` or `sql01.internal`)
+- `-P, --port <PORT>`: TCP Port (default: `1433`)
+- `-U, --username <USER>`: Login username (e.g., `sa`)
+- `-p, --password <PASS>`: Login password
+- `-d, --database <DB>`: Target Database name (e.g., `AdventureWorks` or `SalesDB`)
+
+#### Method B: Configuration File (Recommended)
+Initialize a `sqladmin.toml` config file in your current directory or home configuration directory (`~/.config/sqladmin/config.toml`):
 
 ```bash
 sqladmin config init
-sqladmin config show
 ```
 
-Sample `sqladmin.toml`:
+Example `sqladmin.toml`:
 
 ```toml
-default_profile = "default"
+default_profile = "prod"
 
-[profiles.default]
-server = "localhost"
+[profiles.prod]
+server = "192.168.1.100"
 port = 1433
-database = "master"
+database = "SalesDB"
 username = "sa"
 password = "YourStrongPassword123!"
 trust_cert = true
@@ -68,101 +97,88 @@ encrypt = false
 timeout_seconds = 30
 ```
 
-Environment variables can also be used to supply credentials:
-- `SQLADMIN_SERVER`
-- `SQLADMIN_PORT`
-- `SQLADMIN_DATABASE`
-- `SQLADMIN_USER`
-- `SQLADMIN_PASSWORD`
-- `SQLADMIN_PROFILE`
+Environment variables are also supported: `SQLADMIN_SERVER`, `SQLADMIN_PORT`, `SQLADMIN_DATABASE`, `SQLADMIN_USER`, `SQLADMIN_PASSWORD`, `SQLADMIN_PROFILE`.
 
 ---
 
-## Command Usage Examples
+### Step 3: Run Database Health Checks
 
-### Health Check Assessment
-
-Run health checks on a database server and view the Health Score in terminal or generate an HTML report:
+Evaluate database settings, recovery model, page verification, auto-growth, tempdb distribution, and backup freshness to generate a Health Score (0–100):
 
 ```bash
-# Terminal output with colored status table
-sqladmin health --server sql01 --database AdventureWorks
+# View health report in terminal
+sqladmin -S 192.168.1.100 -U sa -p 'YourPassword' -d SalesDB health
 
-# Generate HTML report
-sqladmin health --server sql01 --html health_report.html
+# Export interactive HTML health report
+sqladmin -S 192.168.1.100 -U sa -p 'YourPassword' -d SalesDB health --html health_report.html
 ```
 
-### Security Audit
+---
 
-Perform a security hardening audit and export findings to JSON or HTML:
+### Step 4: Perform a Security Audit
+
+Audit instance security configurations (such as `xp_cmdshell`, CLR, `TRUSTWORTHY`, SA account status, Guest access, and TLS settings) to generate a Security Score:
 
 ```bash
-# Terminal view with security score
-sqladmin audit --server sql01
-
-# Export to JSON
-sqladmin audit --server sql01 --json > security_audit.json
-
-# Generate HTML security report
-sqladmin audit --server sql01 --html audit_report.html
+sqladmin -S 192.168.1.100 -U sa -p 'YourPassword' audit
 ```
 
-### Database Backup
+---
 
-Perform a full compressed database backup with checksum verification:
+### Step 5: Perform Database Backups
+
+`sqladmin` supports Full, Differential, and Transaction Log backups with compression, checksum verification, and dry-run preview mode.
 
 ```bash
-# Full backup (interactive confirmation)
-sqladmin backup --server sql01 --database AdventureWorks --file /backups/AdventureWorks.bak
+# Full Database Backup (with confirmation prompt bypass -y)
+sqladmin -S 192.168.1.100 -U sa -p 'YourPassword' -d SalesDB backup \
+  -f "/var/opt/mssql/data/SalesDB_full.bak" \
+  -t full \
+  -y
 
-# Non-interactive mode (for cron/automation)
-sqladmin backup --server sql01 --database AdventureWorks --file /backups/AdventureWorks.bak --yes
-
-# Differential backup
-sqladmin backup --server sql01 --database AdventureWorks --file /backups/Adv_diff.bak --type diff
-
-# Dry-run (Print T-SQL statement without executing)
-sqladmin backup --server sql01 --database AdventureWorks --file /backups/Adv.bak --dry-run
+# Preview T-SQL code without executing (--dry-run)
+sqladmin -S 192.168.1.100 -U sa -p 'YourPassword' -d SalesDB backup \
+  -f "/var/opt/mssql/data/SalesDB_full.bak" \
+  --dry-run
 ```
 
-### Database Restore
+---
 
-Restore database from a backup file with safety verification:
+### Step 6: Restore Database Backups
 
+#### 1. Verify Backup File Metadata & Header Integrity
 ```bash
-# Verify backup header metadata
-sqladmin restore --server sql01 --file /backups/AdventureWorks.bak --header-only
-
-# Restore with automatic file movement to target directory
-sqladmin restore --server sql01 --database AdventureWorks_Test --file /backups/AdventureWorks.bak --auto-move-dir /var/opt/mssql/data --replace --yes
+sqladmin -S 192.168.1.100 -U sa -p 'YourPassword' restore \
+  -f "/var/opt/mssql/data/SalesDB_full.bak" \
+  --verify-only
 ```
 
-### Instance Inventory
-
-Collect instance specifications, database sizes, and SQL Agent jobs:
-
+#### 2. Restore Database
 ```bash
-# View inventory in terminal
-sqladmin inventory --server sql01
-
-# Export complete inventory to Excel spreadsheet (.xlsx)
-sqladmin inventory --server sql01 --excel sql_inventory.xlsx
+sqladmin -S 192.168.1.100 -U sa -p 'YourPassword' restore \
+  -d SalesDB \
+  -f "/var/opt/mssql/data/SalesDB_full.bak" \
+  --replace \
+  -y
 ```
 
-### Patch Advisor
+---
 
-Check whether the SQL Server instance needs Cumulative Updates or security hotfixes:
+### Step 7: Inventory, Patch Advisories & Performance Analysis
 
+#### Inventory Discovery (Export to Excel)
 ```bash
-sqladmin patch --server sql01
+sqladmin -S 192.168.1.100 -U sa -p 'YourPassword' inventory --excel inventory.xlsx
 ```
 
-### Performance Analyzer
-
-Capture wait statistics and top resource-consuming queries:
-
+#### Patch Advisory Check
 ```bash
-sqladmin analyze --server sql01
+sqladmin -S 192.168.1.100 -U sa -p 'YourPassword' patch
+```
+
+#### Performance Analyzer (Top Wait Stats & Expensive Queries)
+```bash
+sqladmin -S 192.168.1.100 -U sa -p 'YourPassword' analyze
 ```
 
 ---
