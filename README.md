@@ -62,29 +62,33 @@ sqladmin --version
 
 ---
 
-### Step 2: Connection & Profile Configuration
+### Step 2: Connection & Profile Configuration (TOML Settings)
 
-`sqladmin` can connect using CLI flags, environment variables, or stored profile configurations.
+`sqladmin` supports full TOML configuration files, profile management, environment variables, and CLI flag overrides.
 
-#### Method A: Interactive / Command-Line Flags
-Pass your target connection parameters directly to commands:
-- `-S, --server <HOST>`: SQL Server hostname or IP address (e.g., `127.0.0.1` or `sql01.internal`)
-- `-P, --port <PORT>`: TCP Port (default: `1433`)
-- `-U, --username <USER>`: Login username (e.g., `sa`)
-- `-p, --password <PASS>`: Login password
-- `-d, --database <DB>`: Target Database name (e.g., `AdventureWorks` or `SalesDB`)
+#### Standard TOML Configuration File Locations
+`sqladmin` automatically searches for a configuration file in the following order:
+1. `./sqladmin.toml` (Current working directory)
+2. `~/.config/sqladmin/config.toml` (User configuration directory)
 
-#### Method B: Configuration File (Recommended)
-Initialize a `sqladmin.toml` config file in your current directory or home configuration directory (`~/.config/sqladmin/config.toml`):
+---
 
-```bash
-sqladmin config init
-```
+#### Available Commands for Managing TOML Configuration
 
-Example `sqladmin.toml`:
+| Command / Option | Description |
+| :--- | :--- |
+| `sqladmin config init` | Initializes a default `sqladmin.toml` file in the current directory. |
+| `sqladmin config show` | Displays the current active TOML configuration loaded from file or defaults. |
+| `sqladmin -c <PATH>` or `--config <PATH>` | Specifies a custom path to a TOML configuration file (e.g. `sqladmin -c ~/.config/sqladmin/config.toml health`). |
+| `sqladmin --profile <NAME>` | Selects a specific profile section from the TOML configuration (e.g. `sqladmin --profile prod health`). |
+
+---
+
+#### Sample Multi-Profile `sqladmin.toml` Structure
 
 ```toml
 default_profile = "prod"
+output_format = "human"
 
 [profiles.prod]
 server = "192.168.1.100"
@@ -95,9 +99,43 @@ password = "YourStrongPassword123!"
 trust_cert = true
 encrypt = false
 timeout_seconds = 30
+
+[profiles.dev]
+server = "127.0.0.1"
+port = 1433
+database = "DevDB"
+username = "sa"
+password = "DevPassword123!"
+trust_cert = true
+encrypt = false
+timeout_seconds = 30
 ```
 
-Environment variables are also supported: `SQLADMIN_SERVER`, `SQLADMIN_PORT`, `SQLADMIN_DATABASE`, `SQLADMIN_USER`, `SQLADMIN_PASSWORD`, `SQLADMIN_PROFILE`.
+---
+
+#### Executing Commands using TOML Profile Settings
+
+When credentials are configured in your TOML file, you can run any subcommand without passing `-S`, `-U`, `-p`:
+
+```bash
+# 1. Use default profile set in sqladmin.toml
+sqladmin health
+
+# 2. Select a specific profile from TOML configuration
+sqladmin --profile dev health
+sqladmin --profile prod audit
+sqladmin --profile prod inventory --excel inventory.xlsx
+sqladmin --profile prod backup -d SalesDB -f "/var/opt/mssql/data/SalesDB_full.bak" -y
+sqladmin --profile prod restore -d SalesDB -f "/var/opt/mssql/data/SalesDB_full.bak" --replace -y
+
+# 3. Explicitly target a specific custom TOML file
+sqladmin -c ~/.config/sqladmin/config.toml --profile prod health
+```
+
+---
+
+#### Environment Variables Override
+Credential environment variables take precedence over TOML settings: `SQLADMIN_SERVER`, `SQLADMIN_PORT`, `SQLADMIN_DATABASE`, `SQLADMIN_USER`, `SQLADMIN_PASSWORD`, `SQLADMIN_PROFILE`.
 
 ---
 
