@@ -41,9 +41,11 @@ cargo build --release
 
 ---
 
-## Getting Started & Usage Guide
+## Getting Started & Usage Guide (TOML Settings)
 
-Follow these step-by-step instructions to manage your Microsoft SQL Server database using `sqladmin`.
+When your connection details are configured in `sqladmin.toml` or `~/.config/sqladmin/config.toml`, you do not need to pass connection credentials (`-S`, `-U`, `-p`) for every command.
+
+---
 
 ### Step 1: Make `sqladmin` Accessible
 
@@ -62,30 +64,25 @@ sqladmin --version
 
 ---
 
-### Step 2: Connection & Profile Configuration (TOML Settings)
+### Step 2: Configuration & Profile Setup (TOML)
 
-`sqladmin` supports full TOML configuration files, profile management, environment variables, and CLI flag overrides.
-
-#### Standard TOML Configuration File Locations
-`sqladmin` automatically searches for a configuration file in the following order:
+`sqladmin` automatically loads configuration settings from:
 1. `./sqladmin.toml` (Current working directory)
 2. `~/.config/sqladmin/config.toml` (User configuration directory)
 
----
+#### 1. TOML Management Commands
+```bash
+# Initialize a default sqladmin.toml file
+sqladmin config init
 
-#### Available Commands for Managing TOML Configuration
+# Display active loaded configuration
+sqladmin config show
 
-| Command / Option | Description |
-| :--- | :--- |
-| `sqladmin config init` | Initializes a default `sqladmin.toml` file in the current directory. |
-| `sqladmin config show` | Displays the current active TOML configuration loaded from file or defaults. |
-| `sqladmin -c <PATH>` or `--config <PATH>` | Specifies a custom path to a TOML configuration file (e.g. `sqladmin -c ~/.config/sqladmin/config.toml health`). |
-| `sqladmin --profile <NAME>` | Selects a specific profile section from the TOML configuration (e.g. `sqladmin --profile prod health`). |
+# View configuration from a specific path
+sqladmin -c ~/.config/sqladmin/config.toml config show
+```
 
----
-
-#### Sample Multi-Profile `sqladmin.toml` Structure
-
+#### 2. Sample `sqladmin.toml` with Multiple Profiles
 ```toml
 default_profile = "prod"
 output_format = "human"
@@ -113,110 +110,102 @@ timeout_seconds = 30
 
 ---
 
-#### Executing Commands using TOML Profile Settings
+### Step 3: Commands Reference (Powered by TOML Settings)
 
-When credentials are configured in your TOML file, you can run any subcommand without passing `-S`, `-U`, `-p`:
+All commands below automatically utilize your stored TOML profile credentials.
 
+#### 1. Config Management (`sqladmin config`)
 ```bash
-# 1. Use default profile set in sqladmin.toml
+# Initialize new sqladmin.toml
+sqladmin config init
+
+# Print current active profile configuration
+sqladmin config show
+```
+
+#### 2. Health Checks (`sqladmin health`)
+```bash
+# Run health check using default profile
 sqladmin health
 
-# 2. Select a specific profile from TOML configuration
+# Run health check using specific TOML profile
 sqladmin --profile dev health
+
+# Run health check for specific DB and export HTML report
+sqladmin --profile prod health -d SalesDB --html health_report.html
+```
+
+#### 3. Security Audit (`sqladmin audit`)
+```bash
+# Run security audit on default profile
+sqladmin audit
+
+# Audit production instance using named profile
 sqladmin --profile prod audit
-sqladmin --profile prod inventory --excel inventory.xlsx
+
+# Export security findings to JSON or HTML
+sqladmin --profile prod audit --json
+sqladmin --profile prod audit --html audit_report.html
+```
+
+#### 4. Database Backups (`sqladmin backup`)
+```bash
+# Full database backup (interactive prompt)
+sqladmin backup -d SalesDB -f "/var/opt/mssql/data/SalesDB_full.bak"
+
+# Full backup bypassing confirmation (-y) using prod profile
 sqladmin --profile prod backup -d SalesDB -f "/var/opt/mssql/data/SalesDB_full.bak" -y
+
+# Differential backup
+sqladmin --profile prod backup -d SalesDB -f "/var/opt/mssql/data/SalesDB_diff.bak" -t diff -y
+
+# Transaction log backup
+sqladmin --profile prod backup -d SalesDB -f "/var/opt/mssql/data/SalesDB_log.trn" -t log -y
+
+# Dry-run mode (Preview T-SQL without executing)
+sqladmin --profile prod backup -d SalesDB --dry-run
+```
+
+#### 5. Database Restores (`sqladmin restore`)
+```bash
+# Verify backup file header integrity (RESTORE VERIFYONLY)
+sqladmin restore -f "/var/opt/mssql/data/SalesDB_full.bak" --verify-only
+
+# Restore database with replace
 sqladmin --profile prod restore -d SalesDB -f "/var/opt/mssql/data/SalesDB_full.bak" --replace -y
 
-# 3. Explicitly target a specific custom TOML file
-sqladmin -c ~/.config/sqladmin/config.toml --profile prod health
+# Restore with automatic file movement to target data folder
+sqladmin --profile prod restore -d SalesDB_Test -f "/var/opt/mssql/data/SalesDB_full.bak" --auto-move-dir "/var/opt/mssql/data" --replace -y
 ```
 
----
-
-#### Environment Variables Override
-Credential environment variables take precedence over TOML settings: `SQLADMIN_SERVER`, `SQLADMIN_PORT`, `SQLADMIN_DATABASE`, `SQLADMIN_USER`, `SQLADMIN_PASSWORD`, `SQLADMIN_PROFILE`.
-
----
-
-### Step 3: Run Database Health Checks
-
-Evaluate database settings, recovery model, page verification, auto-growth, tempdb distribution, and backup freshness to generate a Health Score (0–100):
-
+#### 6. System & Database Inventory (`sqladmin inventory`)
 ```bash
-# View health report in terminal
-sqladmin -S 192.168.1.100 -U sa -p 'YourPassword' -d SalesDB health
+# View instance inventory in terminal
+sqladmin inventory
 
-# Export interactive HTML health report
-sqladmin -S 192.168.1.100 -U sa -p 'YourPassword' -d SalesDB health --html health_report.html
+# Export inventory across instance to Excel spreadsheet (.xlsx)
+sqladmin --profile prod inventory --excel instance_inventory.xlsx
 ```
 
----
-
-### Step 4: Perform a Security Audit
-
-Audit instance security configurations (such as `xp_cmdshell`, CLR, `TRUSTWORTHY`, SA account status, Guest access, and TLS settings) to generate a Security Score:
-
+#### 7. Patch Advisory (`sqladmin patch`)
 ```bash
-sqladmin -S 192.168.1.100 -U sa -p 'YourPassword' audit
+# Check installed build against Microsoft CUs and security advisories
+sqladmin patch
+sqladmin --profile prod patch
 ```
 
----
-
-### Step 5: Perform Database Backups
-
-`sqladmin` supports Full, Differential, and Transaction Log backups with compression, checksum verification, and dry-run preview mode.
-
+#### 8. Performance Analyzer (`sqladmin analyze`)
 ```bash
-# Full Database Backup (with confirmation prompt bypass -y)
-sqladmin -S 192.168.1.100 -U sa -p 'YourPassword' -d SalesDB backup \
-  -f "/var/opt/mssql/data/SalesDB_full.bak" \
-  -t full \
-  -y
-
-# Preview T-SQL code without executing (--dry-run)
-sqladmin -S 192.168.1.100 -U sa -p 'YourPassword' -d SalesDB backup \
-  -f "/var/opt/mssql/data/SalesDB_full.bak" \
-  --dry-run
+# Analyze top wait statistics and expensive queries
+sqladmin analyze
+sqladmin --profile prod analyze
 ```
 
----
-
-### Step 6: Restore Database Backups
-
-#### 1. Verify Backup File Metadata & Header Integrity
+#### 9. Target Custom Config Path (`-c` / `--config`)
+If your TOML file is stored in a custom path (e.g. `~/.config/sqladmin/config.toml`):
 ```bash
-sqladmin -S 192.168.1.100 -U sa -p 'YourPassword' restore \
-  -f "/var/opt/mssql/data/SalesDB_full.bak" \
-  --verify-only
-```
-
-#### 2. Restore Database
-```bash
-sqladmin -S 192.168.1.100 -U sa -p 'YourPassword' restore \
-  -d SalesDB \
-  -f "/var/opt/mssql/data/SalesDB_full.bak" \
-  --replace \
-  -y
-```
-
----
-
-### Step 7: Inventory, Patch Advisories & Performance Analysis
-
-#### Inventory Discovery (Export to Excel)
-```bash
-sqladmin -S 192.168.1.100 -U sa -p 'YourPassword' inventory --excel inventory.xlsx
-```
-
-#### Patch Advisory Check
-```bash
-sqladmin -S 192.168.1.100 -U sa -p 'YourPassword' patch
-```
-
-#### Performance Analyzer (Top Wait Stats & Expensive Queries)
-```bash
-sqladmin -S 192.168.1.100 -U sa -p 'YourPassword' analyze
+sqladmin -c ~/.config/sqladmin/config.toml health
+sqladmin -c ~/.config/sqladmin/config.toml --profile prod audit
 ```
 
 ---
