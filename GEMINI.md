@@ -356,6 +356,64 @@ PDF (future)
 
 ---
 
+## Automated Remediation (Fix)
+
+Responsibilities:
+
+- Auto-remediation of health and audit finding rules
+- Dry-run script generation (`--script-out`)
+- Execution of T-SQL fixes (`PAGE_VERIFY`, `AUTO_UPDATE_STATS`, `XP_CMDSHELL`, `TRUSTWORTHY`, `AUTO_SHRINK`)
+
+---
+
+## Index Maintenance (Index)
+
+Responsibilities:
+
+- Index fragmentation analysis
+- Automated `REORGANIZE` vs `REBUILD WITH (ONLINE = ON)`
+- Statistics updating with sample/fullscan options
+
+---
+
+## AlwaysOn AG Health (AG)
+
+Responsibilities:
+
+- Replica synchronization tracking
+- Log send queue & redo queue monitoring
+- Estimated data loss calculation
+- Failover readiness scoring
+
+---
+
+## Schema Drift (Drift)
+
+Responsibilities:
+
+- DDL object comparison against baseline schema files or reference DBs
+- Tracking added, removed, or modified tables, indexes, and stored procedures
+
+---
+
+## Prometheus Metrics Exporter (Export Metrics)
+
+Responsibilities:
+
+- Exposing SQL Server telemetry in Prometheus exposition format (`mssql_up`, `mssql_buffer_cache_hit_ratio`, `mssql_page_life_expectancy_seconds`, `mssql_batch_requests_per_sec`)
+- CLI single-shot export and HTTP metric server daemon
+
+---
+
+## Data Masking (Mask)
+
+Responsibilities:
+
+- PII anonymization and masking (`email`, `phone`, `credit_card`, `ssn`, `random`, `hash`)
+- Automated sanitization of development and staging environments
+
+---
+
 # Future Modules
 
 - AlwaysOn Dashboard

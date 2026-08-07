@@ -16,6 +16,12 @@
 - **Inventory Discovery**: Scans SQL Server instances, hardware specifications (CPU/RAM), edition/CU level, database metadata, and SQL Agent jobs. Exports to Terminal, JSON, YAML, Markdown, HTML, and Excel (`.xlsx`).
 - **Patch Advisor**: Evaluates installed build against Microsoft Cumulative Update (CU) and GDR security advisories, listing CVE mitigations, KB articles, and direct download links.
 - **Performance Analyzer**: Analyzes top SQL wait statistics (`CXPACKET`, `PAGEIOLATCH`), expensive CPU queries, and backup retention ratios.
+- **Automated Remediation (`fix`)**: Applies automated T-SQL fixes for health and security findings (`PAGE_VERIFY`, `AUTO_UPDATE_STATS`, `XP_CMDSHELL`, `TRUSTWORTHY`, `AUTO_SHRINK`) or exports remediation scripts.
+- **Index & Statistics Maintenance (`index`)**: Automated fragmentation analysis, intelligent `REORGANIZE` vs `REBUILD WITH (ONLINE = ON)`, and statistics updating with sample/fullscan options.
+- **AlwaysOn AG Health & Failover Readiness (`ag`)**: Evaluates replica synchronization state, log send queue size, redo queue size, estimated data loss, and synchronous failover readiness.
+- **Schema Drift Detection (`drift`)**: Compares live database schemas against baseline snapshots or reference databases to highlight added, removed, or modified objects.
+- **Prometheus Metrics Exporter (`export-metrics`)**: Exposes SQL Server metrics (`mssql_up`, `mssql_buffer_cache_hit_ratio`, `mssql_page_life_expectancy_seconds`, `mssql_batch_requests_per_sec`) in Prometheus exposition format.
+- **PII Data Masking (`mask`)**: Anonymizes sensitive columns (email, phone, credit cards, SSN, hash) in development and staging environments.
 - **Enterprise Reporting**: Built-in support for colorful terminal tables (`comfy-table`), JSON, YAML, Markdown reports, and interactive HTML dashboards.
 
 ---
@@ -201,7 +207,56 @@ sqladmin analyze
 sqladmin --profile prod analyze
 ```
 
-#### 9. Target Custom Config Path (`-c` / `--config`)
+#### 9. Automated Remediation (`sqladmin fix`)
+```bash
+# Generate remediation T-SQL script for identified findings
+sqladmin fix -d SalesDB --script-out fix.sql
+
+# Auto-apply remediation rule directly
+sqladmin --profile prod fix -d SalesDB --rule PAGE_VERIFY --auto-apply -y
+```
+
+#### 10. Index & Statistics Maintenance (`sqladmin index`)
+```bash
+# Analyze index fragmentation and generate defrag statements
+sqladmin index -d SalesDB
+
+# Run online index rebuild for indexes with >30% fragmentation
+sqladmin --profile prod index -d SalesDB --rebuild-threshold 30.0 --online
+```
+
+#### 11. AlwaysOn Availability Group Health (`sqladmin ag`)
+```bash
+# Evaluate AG replica sync state and failover readiness
+sqladmin ag -g AG-ProductionDB
+```
+
+#### 12. Schema Drift Detection (`sqladmin drift`)
+```bash
+# Compare live database schema against baseline file or reference DB
+sqladmin drift -d SalesDB --reference-db StagingDB
+sqladmin drift -d SalesDB --schema-file Baseline.json
+```
+
+#### 13. Prometheus Metrics Exporter (`sqladmin export-metrics`)
+```bash
+# Single-shot Prometheus metrics output
+sqladmin export-metrics --once
+
+# Expose metrics on HTTP port 9187
+sqladmin export-metrics --listen-port 9187
+```
+
+#### 14. PII Data Masking (`sqladmin mask`)
+```bash
+# Preview data masking scripts for staging database
+sqladmin mask -d DevDB --dry-run
+
+# Mask sensitive columns directly
+sqladmin --profile dev mask -d DevDB -t Customers -c EmailAddress --mask-type email -y
+```
+
+#### 15. Target Custom Config Path (`-c` / `--config`)
 If your TOML file is stored in a custom path (e.g. `~/.config/sqladmin/config.toml`):
 ```bash
 sqladmin -c ~/.config/sqladmin/config.toml health

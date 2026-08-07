@@ -165,3 +165,88 @@ pub fn output_patch_advisory(adv: &PatchAdvisory, format: OutputFormat) -> Resul
     }
     Ok(())
 }
+
+/// Handle fix remediation output formatting.
+pub fn output_fix_report(
+    report: &crate::models::fix::FixReport,
+    format: OutputFormat,
+) -> Result<()> {
+    match format {
+        OutputFormat::Human | OutputFormat::Markdown | OutputFormat::Html => {
+            render_fix_table(report)
+        }
+        OutputFormat::Json | OutputFormat::Yaml => render_serialized(report, format)?,
+    }
+    Ok(())
+}
+
+/// Handle index maintenance output formatting.
+pub fn output_index_report(
+    report: &crate::models::index::IndexMaintenanceReport,
+    format: OutputFormat,
+) -> Result<()> {
+    match format {
+        OutputFormat::Human | OutputFormat::Markdown | OutputFormat::Html => {
+            render_index_table(report)
+        }
+        OutputFormat::Json | OutputFormat::Yaml => render_serialized(report, format)?,
+    }
+    Ok(())
+}
+
+/// Handle AlwaysOn AG output formatting.
+pub fn output_ag_report(
+    report: &crate::models::ag::AgHealthReport,
+    format: OutputFormat,
+) -> Result<()> {
+    match format {
+        OutputFormat::Human | OutputFormat::Markdown | OutputFormat::Html => {
+            render_ag_table(report)
+        }
+        OutputFormat::Json | OutputFormat::Yaml => render_serialized(report, format)?,
+    }
+    Ok(())
+}
+
+/// Handle schema drift output formatting.
+pub fn output_drift_report(
+    report: &crate::models::drift::SchemaDriftReport,
+    format: OutputFormat,
+) -> Result<()> {
+    match format {
+        OutputFormat::Human | OutputFormat::Markdown | OutputFormat::Html => {
+            render_drift_table(report)
+        }
+        OutputFormat::Json | OutputFormat::Yaml => render_serialized(report, format)?,
+    }
+    Ok(())
+}
+
+/// Handle metrics exporter output formatting.
+pub fn output_exporter_report(
+    report: &crate::models::exporter::MetricsReport,
+    format: OutputFormat,
+) -> Result<()> {
+    match format {
+        OutputFormat::Human => render_exporter_table(report),
+        OutputFormat::Markdown | OutputFormat::Html => {
+            println!("{}", report.prometheus_text);
+        }
+        OutputFormat::Json | OutputFormat::Yaml => render_serialized(report, format)?,
+    }
+    Ok(())
+}
+
+/// Handle PII data masking output formatting.
+pub fn output_mask_report(
+    report: &crate::models::mask::DataMaskReport,
+    format: OutputFormat,
+) -> Result<()> {
+    match format {
+        OutputFormat::Human | OutputFormat::Markdown | OutputFormat::Html => {
+            render_mask_table(report)
+        }
+        OutputFormat::Json | OutputFormat::Yaml => render_serialized(report, format)?,
+    }
+    Ok(())
+}

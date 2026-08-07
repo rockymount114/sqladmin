@@ -109,6 +109,24 @@ pub enum Commands {
     /// Analyze SQL Server performance wait stats, top queries, and backup history
     Analyze(AnalyzeArgs),
 
+    /// Perform automated remediation for health and security audit findings
+    Fix(FixArgs),
+
+    /// Perform index defragmentation and statistics updates
+    Index(IndexArgs),
+
+    /// Track AlwaysOn Availability Group health, replica sync, and failover readiness
+    Ag(AgArgs),
+
+    /// Detect database schema drift against baseline snapshot or reference source
+    Drift(DriftArgs),
+
+    /// Expose SQL Server metrics in Prometheus exposition format
+    ExportMetrics(ExportMetricsArgs),
+
+    /// Anonymize and mask sensitive PII database columns for staging environments
+    Mask(MaskArgs),
+
     /// Manage sqladmin configuration file and profile settings
     Config(ConfigArgs),
 }
@@ -235,4 +253,110 @@ pub enum ConfigAction {
 
     /// Initialize a default sqladmin.toml config file
     Init,
+}
+
+#[derive(Args, Debug)]
+pub struct FixArgs {
+    /// Specific database to apply remediation
+    #[arg(short = 'd', long)]
+    pub database: Option<String>,
+
+    /// Rule ID to remediate (PAGE_VERIFY, AUTO_UPDATE_STATS, XP_CMDSHELL, TRUSTWORTHY, AUTO_SHRINK)
+    #[arg(long)]
+    pub rule: Option<String>,
+
+    /// Output generated T-SQL script to file path
+    #[arg(long)]
+    pub script_out: Option<PathBuf>,
+
+    /// Automatically execute remediation scripts directly against database
+    #[arg(long)]
+    pub auto_apply: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct IndexArgs {
+    /// Target database name
+    #[arg(short = 'd', long)]
+    pub database: Option<String>,
+
+    /// Target table name filter
+    #[arg(short = 't', long)]
+    pub table: Option<String>,
+
+    /// Minimum fragmentation percentage to trigger REORGANIZE
+    #[arg(long, default_value_t = 10.0)]
+    pub reorganize_threshold: f64,
+
+    /// Minimum fragmentation percentage to trigger REBUILD
+    #[arg(long, default_value_t = 30.0)]
+    pub rebuild_threshold: f64,
+
+    /// Update outdated statistics
+    #[arg(long, default_value_t = true)]
+    pub update_stats: bool,
+
+    /// Execute index rebuild with ONLINE = ON option
+    #[arg(long, default_value_t = true)]
+    pub online: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct AgArgs {
+    /// AlwaysOn Availability Group name filter
+    #[arg(short = 'g', long)]
+    pub group: Option<String>,
+
+    /// Perform failover readiness evaluation
+    #[arg(long, default_value_t = true)]
+    pub check_failover: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct DriftArgs {
+    /// Target live database name
+    #[arg(short = 'd', long)]
+    pub database: Option<String>,
+
+    /// Reference database name to compare against
+    #[arg(long)]
+    pub reference_db: Option<String>,
+
+    /// Baseline schema snapshot file path (.json / .sql)
+    #[arg(long)]
+    pub schema_file: Option<PathBuf>,
+}
+
+#[derive(Args, Debug)]
+pub struct ExportMetricsArgs {
+    /// HTTP listening port for Prometheus scraper
+    #[arg(long, default_value_t = 9187)]
+    pub listen_port: u16,
+
+    /// Metrics scrape interval in seconds
+    #[arg(long, default_value_t = 15)]
+    pub interval_secs: u64,
+
+    /// Perform single-shot metrics extraction without running server daemon
+    #[arg(long, default_value_t = true)]
+    pub once: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct MaskArgs {
+    /// Database to mask
+    #[arg(short = 'd', long)]
+    pub database: Option<String>,
+
+    /// Specific table to mask
+    #[arg(short = 't', long)]
+    pub table: Option<String>,
+
+    /// Specific column to mask
+    #[arg(short = 'c', long)]
+    pub column: Option<String>,
+
+    /// Masking rule algorithm: email, phone, credit_card, ssn, random, hash
+    #[arg(long)]
+    pub mask_type: Option<String>,
 }

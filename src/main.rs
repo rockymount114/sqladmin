@@ -1,10 +1,16 @@
+mod ag;
 mod analyze;
 mod audit;
 mod backup;
 mod cli;
 mod config;
+mod drift;
+mod exporter;
+mod fix;
 mod health;
+mod index;
 mod inventory;
+mod mask;
 mod models;
 mod output;
 mod patch;
@@ -16,11 +22,19 @@ use anyhow::Result;
 use clap::Parser;
 use cli::{Cli, ConfigAction, OutputFormatArg};
 use config::loader::{load_config, save_config};
+use models::ag::AgOptions;
 use models::backup::{BackupOptions, BackupType};
+use models::drift::DriftOptions;
+use models::exporter::ExporterOptions;
+use models::fix::FixOptions;
+use models::index::IndexOptions;
+use models::mask::MaskOptions;
 use models::restore::RestoreOptions;
 use output::formatter::{
-    output_audit_report, output_backup_result, output_health_report, output_inventory_report,
-    output_patch_advisory, output_restore_result, OutputFormat,
+    output_ag_report, output_audit_report, output_backup_result, output_drift_report,
+    output_exporter_report, output_fix_report, output_health_report, output_index_report,
+    output_inventory_report, output_mask_report, output_patch_advisory, output_restore_result,
+    OutputFormat,
 };
 use report::excel::generate_inventory_excel;
 use std::path::Path;
@@ -192,6 +206,65 @@ async fn main() -> Result<()> {
             for summary in &report.backup_summaries {
                 println!("DB {}: {}", summary.database_name, summary.recommendation);
             }
+        }
+        cli::Commands::Fix(args) => {
+            let opts = FixOptions {
+                database: args.database.or_else(|| conn_config.database.clone()),
+                rule: args.rule,
+                script_out: args.script_out,
+                auto_apply: args.auto_apply,
+            };
+            let report = fix::execute_fix(&conn_config, &opts, cli.dry_run).await?;
+            output_fix_report(&report, output_format)?;
+        }
+        cli::Commands::Index(args) => {
+            let opts = IndexOptions {
+                database: args.database.or_else(|| conn_config.database.clone()),
+                table: args.table,
+                reorganize_threshold: args.reorganize_threshold,
+                rebuild_threshold: args.rebuild_threshold,
+                update_stats: args.update_stats,
+                online: args.online,
+            };
+            let report = index::execute_index_maintenance(&conn_config, &opts, cli.dry_run).await?;
+            output_index_report(&report, output_format)?;
+        }
+        cli::Commands::Ag(args) => {
+            let opts = AgOptions {
+                group_name: args.group,
+                check_failover: args.check_failover,
+            };
+            let report = ag::check_ag_health(&conn_config, &opts).await?;
+            output_ag_report(&report, output_format)?;
+        }
+        cli::Commands::Drift(args) => {
+            let opts = DriftOptions {
+                database: args.database.or_else(|| conn_config.database.clone()),
+                reference_db: args.reference_db,
+                schema_file: args.schema_file,
+            };
+            let report = drift::check_schema_drift(&conn_config, &opts).await?;
+            output_drift_report(&report, output_format)?;
+        }
+        cli::Commands::ExportMetrics(args) => {
+            let opts = ExporterOptions {
+                listen_port: args.listen_port,
+                interval_secs: args.interval_secs,
+                once: args.once,
+            };
+            let report = exporter::run_exporter(&conn_config, &opts).await?;
+            output_exporter_report(&report, output_format)?;
+        }
+        cli::Commands::Mask(args) => {
+            let opts = MaskOptions {
+                database: args.database.or_else(|| conn_config.database.clone()),
+                table: args.table,
+                column: args.column,
+                mask_type: args.mask_type,
+                dry_run: cli.dry_run,
+            };
+            let report = mask::execute_data_masking(&conn_config, &opts, cli.dry_run).await?;
+            output_mask_report(&report, output_format)?;
         }
         cli::Commands::Config(args) => match args.action {
             ConfigAction::Show => {

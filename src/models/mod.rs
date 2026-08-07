@@ -1,8 +1,14 @@
+pub mod ag;
 pub mod analyze;
 pub mod audit;
 pub mod backup;
 pub mod connection;
+pub mod drift;
+pub mod exporter;
+pub mod fix;
 pub mod health;
+pub mod index;
 pub mod inventory;
+pub mod mask;
 pub mod patch;
 pub mod restore;
