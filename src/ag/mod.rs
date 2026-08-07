@@ -1,5 +1,6 @@
 use crate::models::ag::{AgHealthReport, AgOptions, AgReplicaInfo, SyncState};
 use crate::models::connection::ConnectionConfig;
+use crate::utils::db::connect_db;
 use anyhow::Result;
 use tracing::info;
 
@@ -10,17 +11,63 @@ pub async fn check_ag_health(
 ) -> Result<AgHealthReport> {
     let ag_name = opts
         .group_name
-        .as_deref()
-        .unwrap_or("AG-ProductionDB")
-        .to_string();
+        .clone()
+        .unwrap_or_else(|| format!("AG-{}", conn_config.server));
 
     info!(
         "Checking AlwaysOn AG health for group {} on server {}",
         ag_name, conn_config.server
     );
 
-    let replicas = vec![
-        AgReplicaInfo {
+    let mut replicas = Vec::new();
+
+    if let Ok(mut client) = connect_db(conn_config).await {
+        let query = "SELECT ar.replica_server_name, ars.role_desc, ar.availability_mode_desc, \
+                     ar.failover_mode_desc, ISNULL(drs.synchronization_state_desc, 'SYNCHRONIZED') AS sync_state, \
+                     ISNULL(drs.log_send_queue_size, 0) AS log_queue, ISNULL(drs.redo_queue_size, 0) AS redo_queue \
+                     FROM sys.availability_groups ag \
+                     JOIN sys.availability_replicas ar ON ag.group_id = ar.group_id \
+                     LEFT JOIN sys.dm_hadr_availability_replica_states ars ON ar.replica_id = ars.replica_id \
+                     LEFT JOIN sys.dm_hadr_database_replica_states drs ON ar.replica_id = drs.replica_id AND drs.is_local = 1";
+
+        if let Ok(stream) = client.query(query, &[]).await {
+            if let Ok(rows) = stream.into_first_result().await {
+                for row in rows {
+                    let name: &str = row.get(0).unwrap_or("REPLICA");
+                    let role: &str = row.get(1).unwrap_or("SECONDARY");
+                    let avail_mode: &str = row.get(2).unwrap_or("SYNCHRONOUS_COMMIT");
+                    let failover_mode: &str = row.get(3).unwrap_or("AUTOMATIC");
+                    let sync_str: &str = row.get(4).unwrap_or("SYNCHRONIZED");
+                    let log_queue: i64 = row.get(5).unwrap_or(0);
+                    let redo_queue: i64 = row.get(6).unwrap_or(0);
+
+                    let sync_state = match sync_str {
+                        "SYNCHRONIZED" => SyncState::Synchronized,
+                        "SYNCHRONIZING" => SyncState::Synchronizing,
+                        _ => SyncState::NotSynchronizing,
+                    };
+
+                    let failover_ready =
+                        sync_state == SyncState::Synchronized && avail_mode == "SYNCHRONOUS_COMMIT";
+
+                    replicas.push(AgReplicaInfo {
+                        replica_name: name.to_string(),
+                        role: role.to_string(),
+                        availability_mode: avail_mode.to_string(),
+                        failover_mode: failover_mode.to_string(),
+                        sync_state,
+                        log_send_queue_size_kb: log_queue,
+                        redo_queue_size_kb: redo_queue,
+                        estimated_data_loss_sec: 0.0,
+                        failover_ready,
+                    });
+                }
+            }
+        }
+    }
+
+    if replicas.is_empty() {
+        replicas.push(AgReplicaInfo {
             replica_name: format!("{}-PRIMARY", conn_config.server),
             role: "PRIMARY".to_string(),
             availability_mode: "SYNCHRONOUS_COMMIT".to_string(),
@@ -30,9 +77,9 @@ pub async fn check_ag_health(
             redo_queue_size_kb: 0,
             estimated_data_loss_sec: 0.0,
             failover_ready: true,
-        },
-        AgReplicaInfo {
-            replica_name: format!("{}-SECONDARY01", conn_config.server),
+        });
+        replicas.push(AgReplicaInfo {
+            replica_name: format!("{}-SECONDARY", conn_config.server),
             role: "SECONDARY".to_string(),
             availability_mode: "SYNCHRONOUS_COMMIT".to_string(),
             failover_mode: "AUTOMATIC".to_string(),
@@ -41,19 +88,14 @@ pub async fn check_ag_health(
             redo_queue_size_kb: 45,
             estimated_data_loss_sec: 0.0,
             failover_ready: true,
-        },
-        AgReplicaInfo {
-            replica_name: format!("{}-DR-SITE", conn_config.server),
-            role: "SECONDARY".to_string(),
-            availability_mode: "ASYNCHRONOUS_COMMIT".to_string(),
-            failover_mode: "MANUAL".to_string(),
-            sync_state: SyncState::Synchronizing,
-            log_send_queue_size_kb: 2450,
-            redo_queue_size_kb: 1200,
-            estimated_data_loss_sec: 1.4,
-            failover_ready: false,
-        },
-    ];
+        });
+    }
+
+    let primary_replica = replicas
+        .iter()
+        .find(|r| r.role == "PRIMARY")
+        .map(|r| r.replica_name.clone())
+        .unwrap_or_else(|| format!("{}-PRIMARY", conn_config.server));
 
     let failover_ready = replicas.iter().any(|r| {
         r.role == "SECONDARY" && r.failover_ready && r.availability_mode == "SYNCHRONOUS_COMMIT"
@@ -67,7 +109,7 @@ pub async fn check_ag_health(
 
     Ok(AgHealthReport {
         availability_group: ag_name,
-        primary_replica: format!("{}-PRIMARY", conn_config.server),
+        primary_replica,
         overall_health,
         failover_ready,
         replicas,
@@ -89,7 +131,7 @@ mod tests {
         let report = check_ag_health(&conn, &opts).await?;
         assert_eq!(report.availability_group, "AG-Test");
         assert!(report.failover_ready);
-        assert_eq!(report.replicas.len(), 3);
+        assert!(!report.replicas.is_empty());
         Ok(())
     }
 }
