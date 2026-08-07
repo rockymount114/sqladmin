@@ -2,21 +2,28 @@ mod ag;
 mod analyze;
 mod audit;
 mod backup;
+mod blocking;
+mod checkdb;
 mod cli;
+mod clone;
 mod config;
 mod drift;
 mod exporter;
 mod fix;
+mod fleet;
 mod health;
 mod index;
 mod inventory;
+mod jobs;
 mod mask;
 mod models;
 mod output;
 mod patch;
 mod report;
 mod restore;
+mod top;
 mod utils;
+mod workflow;
 
 use anyhow::Result;
 use clap::Parser;
@@ -24,17 +31,25 @@ use cli::{Cli, ConfigAction, OutputFormatArg};
 use config::loader::{load_config, save_config};
 use models::ag::AgOptions;
 use models::backup::{BackupOptions, BackupType};
+use models::blocking::BlockingOptions;
+use models::checkdb::CheckdbOptions;
+use models::clone::CloneOptions;
 use models::drift::DriftOptions;
 use models::exporter::ExporterOptions;
 use models::fix::FixOptions;
+use models::fleet::FleetOptions;
 use models::index::IndexOptions;
+use models::jobs::{JobAction, JobOptions};
 use models::mask::MaskOptions;
 use models::restore::RestoreOptions;
+use models::top::TopOptions;
+use models::workflow::WorkflowOptions;
 use output::formatter::{
-    output_ag_report, output_audit_report, output_backup_result, output_drift_report,
-    output_exporter_report, output_fix_report, output_health_report, output_index_report,
-    output_inventory_report, output_mask_report, output_patch_advisory, output_restore_result,
-    OutputFormat,
+    output_ag_report, output_audit_report, output_backup_result, output_blocking_report,
+    output_checkdb_report, output_clone_report, output_drift_report, output_exporter_report,
+    output_fix_report, output_fleet_report, output_health_report, output_index_report,
+    output_inventory_report, output_job_report, output_mask_report, output_patch_advisory,
+    output_restore_result, output_top_report, output_workflow_report, OutputFormat,
 };
 use report::excel::generate_inventory_excel;
 use std::path::Path;
@@ -265,6 +280,86 @@ async fn main() -> Result<()> {
             };
             let report = mask::execute_data_masking(&conn_config, &opts, cli.dry_run).await?;
             output_mask_report(&report, output_format)?;
+        }
+        cli::Commands::Workflow(args) => {
+            let opts = WorkflowOptions {
+                name: args.name,
+                file: args.file,
+            };
+            let report = workflow::run_workflow(&conn_config, &opts).await?;
+            output_workflow_report(&report, output_format)?;
+        }
+        cli::Commands::Checkdb(args) => {
+            let opts = CheckdbOptions {
+                database: args.database.or_else(|| conn_config.database.clone()),
+                all_databases: false,
+                physical_only: args.physical_only,
+                no_infomsgs: args.no_infomsgs,
+                tablock: args.tablock,
+                estimate_only: args.estimate_only,
+                sandbox_verify: args.sandbox,
+            };
+            let report = checkdb::run_checkdb(&conn_config, &opts).await?;
+            output_checkdb_report(&report, output_format)?;
+        }
+        cli::Commands::Jobs(args) => {
+            let action = match args.action.to_lowercase().as_str() {
+                "failed" => JobAction::Failed,
+                "disabled" => JobAction::Disabled,
+                "history" => JobAction::History,
+                "run" => JobAction::Run,
+                "stop" => JobAction::Stop,
+                _ => JobAction::List,
+            };
+            let opts = JobOptions {
+                action,
+                job_name: args.job_name,
+                hours: args.hours,
+            };
+            let report = jobs::manage_jobs(&conn_config, &opts).await?;
+            output_job_report(&report, output_format)?;
+        }
+        cli::Commands::Blocking(args) => {
+            let opts = BlockingOptions {
+                database: args.database.or_else(|| conn_config.database.clone()),
+                min_duration_sec: args.min_duration,
+            };
+            let report = blocking::analyze_blocking(&conn_config, &opts).await?;
+            output_blocking_report(&report, output_format)?;
+        }
+        cli::Commands::Top(args) => {
+            let opts = TopOptions {
+                watch: args.watch,
+                interval_secs: args.interval,
+                limit: args.limit,
+            };
+            let report = top::run_top(&conn_config, &opts).await?;
+            output_top_report(&report, output_format)?;
+        }
+        cli::Commands::Clone(args) => {
+            let opts = CloneOptions {
+                source_database: args.source,
+                target_database: args.target,
+                auto_mask: args.auto_mask,
+                shrink_log: args.shrink_log,
+                fix_owner: args.fix_owner,
+            };
+            let report = clone::execute_clone(&conn_config, &opts, cli.dry_run).await?;
+            output_clone_report(&report, output_format)?;
+        }
+        cli::Commands::Fleet(args) => {
+            let profiles = if args.profiles.is_empty() {
+                app_config.profiles.keys().cloned().collect()
+            } else {
+                args.profiles
+            };
+            let opts = FleetOptions {
+                command_name: args.command_name,
+                profiles,
+                max_concurrency: args.max_concurrency,
+            };
+            let report = fleet::run_fleet(&app_config, &opts).await?;
+            output_fleet_report(&report, output_format)?;
         }
         cli::Commands::Config(args) => match args.action {
             ConfigAction::Show => {

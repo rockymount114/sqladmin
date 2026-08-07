@@ -414,12 +414,71 @@ Responsibilities:
 
 ---
 
+## Workflow Engine (Workflow)
+
+Responsibilities:
+
+- Multi-step DBA automation sequences (`nightly`, `backup-verify`, `maintenance`)
+- TOML/YAML workflow plan execution with per-step timing and pass/fail reporting
+
+---
+
+## CHECKDB Automation (Checkdb)
+
+Responsibilities:
+
+- `DBCC CHECKDB` / `DBCC CHECKTABLE` execution with flags (`PHYSICAL_ONLY`, `NO_INFOMSGS`, `TABLOCK`, `ESTIMATEONLY`)
+- Corruption reporting and repair recommendation
+- Automated sandbox restore and verification workflow
+
+---
+
+## SQL Agent Job Management (Jobs)
+
+Responsibilities:
+
+- Querying `msdb.dbo.sysjobs`, `msdb.dbo.sysjobhistory`, `msdb.dbo.sysjobactivity`
+- Actions: `list`, `failed`, `disabled`, `history`, `run`, `stop`
+
+---
+
+## Blocking & Deadlock Chain Analysis (Blocking)
+
+Responsibilities:
+
+- Head blocker, victim session, wait resource, and duration tracking via `sys.dm_exec_requests` & `sys.dm_os_waiting_tasks`
+
+---
+
+## Live Session Process Monitor (Top)
+
+Responsibilities:
+
+- Terminal `top`/`htop` process monitor for active SQL Server sessions (`CPU`, `Reads`, `Writes`, `Memory`, `Elapsed`, `Query Text`)
+- Single-shot or continuous terminal watch mode
+
+---
+
+## Automated Database Clone Pipeline (Clone)
+
+Responsibilities:
+
+- End-to-end database replication pipeline: Backup -> Restore Target DB -> PII Data Masking -> Shrink Log -> Fix Owner
+
+---
+
+## Multi-Server Fleet Orchestration (Fleet)
+
+Responsibilities:
+
+- Concurrent multi-server command execution across infrastructure profiles using async Tokio join sets
+
+---
+
 # Future Modules
 
 - AlwaysOn Dashboard
 - Replication Analyzer
-- Availability Group Health
-- SQL Agent Jobs
 - Maintenance Plans
 - Database Migration
 - Login Migration

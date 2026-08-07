@@ -127,6 +127,27 @@ pub enum Commands {
     /// Anonymize and mask sensitive PII database columns for staging environments
     Mask(MaskArgs),
 
+    /// Execute automated multi-step DBA workflows
+    Workflow(WorkflowArgs),
+
+    /// Run DBCC CHECKDB integrity checks & sandbox verification
+    Checkdb(CheckdbArgs),
+
+    /// Manage SQL Server Agent jobs (list, failed, disabled, history, run, stop)
+    Jobs(JobsArgs),
+
+    /// Analyze active blocking chains, head blockers, and deadlock victims
+    Blocking(BlockingArgs),
+
+    /// Live active session process monitor (DBA top / htop)
+    Top(TopArgs),
+
+    /// Clone database pipeline (Backup -> Restore -> Mask -> Shrink -> Fix Owner)
+    Clone(CloneArgs),
+
+    /// Execute commands concurrently across multi-server infrastructure fleet
+    Fleet(FleetArgs),
+
     /// Manage sqladmin configuration file and profile settings
     Config(ConfigArgs),
 }
@@ -359,4 +380,119 @@ pub struct MaskArgs {
     /// Masking rule algorithm: email, phone, credit_card, ssn, random, hash
     #[arg(long)]
     pub mask_type: Option<String>,
+}
+
+#[derive(Args, Debug)]
+pub struct WorkflowArgs {
+    /// Workflow name to execute (nightly, backup-verify, maintenance)
+    #[arg(default_value = "nightly")]
+    pub name: String,
+
+    /// Custom workflow TOML/YAML definition file path
+    #[arg(short = 'f', long)]
+    pub file: Option<PathBuf>,
+}
+
+#[derive(Args, Debug)]
+pub struct CheckdbArgs {
+    /// Target database name to check
+    #[arg(short = 'd', long)]
+    pub database: Option<String>,
+
+    /// Check physical structure only (PHYSICAL_ONLY)
+    #[arg(long)]
+    pub physical_only: bool,
+
+    /// Suppress informational messages (NO_INFOMSGS)
+    #[arg(long)]
+    pub no_infomsgs: bool,
+
+    /// Obtain shared table locks (TABLOCK)
+    #[arg(long)]
+    pub tablock: bool,
+
+    /// Estimate tempdb space required (ESTIMATEONLY)
+    #[arg(long)]
+    pub estimate_only: bool,
+
+    /// Execute automated sandbox restore & checkdb verification workflow
+    #[arg(long)]
+    pub sandbox: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct JobsArgs {
+    /// Action: list, failed, disabled, history, run, stop
+    #[arg(default_value = "list")]
+    pub action: String,
+
+    /// Target SQL Agent job name (for run/stop)
+    #[arg(short = 'j', long)]
+    pub job_name: Option<String>,
+
+    /// Hours filter for job history (default: 24)
+    #[arg(long)]
+    pub hours: Option<u32>,
+}
+
+#[derive(Args, Debug)]
+pub struct BlockingArgs {
+    /// Database filter
+    #[arg(short = 'd', long)]
+    pub database: Option<String>,
+
+    /// Minimum blocking wait duration threshold in seconds (default: 5)
+    #[arg(long, default_value_t = 5)]
+    pub min_duration: u32,
+}
+
+#[derive(Args, Debug)]
+pub struct TopArgs {
+    /// Continuously refresh session monitor in terminal (watch mode)
+    #[arg(long)]
+    pub watch: bool,
+
+    /// Refresh interval in seconds for watch mode (default: 2)
+    #[arg(long, default_value_t = 2)]
+    pub interval: u64,
+
+    /// Max number of top active sessions to display (default: 20)
+    #[arg(long, default_value_t = 20)]
+    pub limit: usize,
+}
+
+#[derive(Args, Debug)]
+pub struct CloneArgs {
+    /// Source database name
+    pub source: String,
+
+    /// Target cloned database name
+    pub target: String,
+
+    /// Automatically run PII data masking on target database
+    #[arg(long, default_value_t = true)]
+    pub auto_mask: bool,
+
+    /// Automatically shrink target transaction log file
+    #[arg(long, default_value_t = true)]
+    pub shrink_log: bool,
+
+    /// Reset database owner to sa on target database
+    #[arg(long, default_value_t = true)]
+    pub fix_owner: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct FleetArgs {
+    /// Command to execute across fleet (health, audit, inventory, patch)
+    #[arg(default_value = "health")]
+    pub command_name: String,
+
+    /// List of target configuration profile names from sqladmin.toml
+    #[arg(short = 'p', long, value_delimiter = ',')]
+    pub profiles: Vec<String>,
+
+    /// Maximum concurrent server connections
+    #[arg(long, default_value_t = 10)]
+    pub max_concurrency: usize,
 }

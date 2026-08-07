@@ -250,3 +250,101 @@ pub fn output_mask_report(
     }
     Ok(())
 }
+
+/// Handle workflow report output formatting.
+pub fn output_workflow_report(
+    report: &crate::models::workflow::WorkflowReport,
+    format: OutputFormat,
+) -> Result<()> {
+    match format {
+        OutputFormat::Human | OutputFormat::Markdown | OutputFormat::Html => {
+            render_workflow_table(report)
+        }
+        OutputFormat::Json | OutputFormat::Yaml => render_serialized(report, format)?,
+    }
+    Ok(())
+}
+
+/// Handle DBCC CHECKDB report output formatting.
+pub fn output_checkdb_report(
+    report: &crate::models::checkdb::CheckdbReport,
+    format: OutputFormat,
+) -> Result<()> {
+    match format {
+        OutputFormat::Human | OutputFormat::Markdown | OutputFormat::Html => {
+            render_checkdb_table(report)
+        }
+        OutputFormat::Json | OutputFormat::Yaml => render_serialized(report, format)?,
+    }
+    Ok(())
+}
+
+/// Handle SQL Agent jobs report output formatting.
+pub fn output_job_report(
+    report: &crate::models::jobs::JobReport,
+    format: OutputFormat,
+) -> Result<()> {
+    match format {
+        OutputFormat::Human | OutputFormat::Markdown | OutputFormat::Html => {
+            render_jobs_table(report)
+        }
+        OutputFormat::Json | OutputFormat::Yaml => render_serialized(report, format)?,
+    }
+    Ok(())
+}
+
+/// Handle blocking chain report output formatting.
+pub fn output_blocking_report(
+    report: &crate::models::blocking::BlockingChainReport,
+    format: OutputFormat,
+) -> Result<()> {
+    match format {
+        OutputFormat::Human | OutputFormat::Markdown | OutputFormat::Html => {
+            render_blocking_table(report)
+        }
+        OutputFormat::Json | OutputFormat::Yaml => render_serialized(report, format)?,
+    }
+    Ok(())
+}
+
+/// Handle live session top monitor report output formatting.
+pub fn output_top_report(
+    report: &crate::models::top::TopReport,
+    format: OutputFormat,
+) -> Result<()> {
+    match format {
+        OutputFormat::Human | OutputFormat::Markdown | OutputFormat::Html => {
+            render_top_table(report)
+        }
+        OutputFormat::Json | OutputFormat::Yaml => render_serialized(report, format)?,
+    }
+    Ok(())
+}
+
+/// Handle database clone pipeline report output formatting.
+pub fn output_clone_report(
+    report: &crate::models::clone::CloneReport,
+    format: OutputFormat,
+) -> Result<()> {
+    match format {
+        OutputFormat::Human | OutputFormat::Markdown | OutputFormat::Html => {
+            render_clone_table(report)
+        }
+        OutputFormat::Json | OutputFormat::Yaml => render_serialized(report, format)?,
+    }
+    Ok(())
+}
+
+/// Handle fleet execution report output formatting.
+pub fn output_fleet_report(
+    report: &crate::models::fleet::FleetReport,
+    format: OutputFormat,
+) -> Result<()> {
+    match format {
+        OutputFormat::Human | OutputFormat::Markdown | OutputFormat::Html => {
+            render_fleet_table(report)
+        }
+        OutputFormat::Json | OutputFormat::Yaml => render_serialized(report, format)?,
+    }
+    Ok(())
+}

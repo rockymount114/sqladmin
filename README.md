@@ -267,7 +267,71 @@ sqladmin mask -d DevDB --dry-run
 sqladmin --profile dev mask -d DevDB -t Customers -c EmailAddress --mask-type email -y
 ```
 
-#### 15. Target Custom Config Path (`-c` / `--config`)
+#### 15. DBA Workflow Automation (`sqladmin workflow`)
+```bash
+# Execute pre-configured nightly maintenance sequence
+sqladmin workflow nightly
+
+# Execute backup verification sequence
+sqladmin workflow backup-verify
+```
+
+#### 16. DBCC CHECKDB Integrity Automation (`sqladmin checkdb`)
+```bash
+# Run integrity scan on database
+sqladmin checkdb -d SalesDB
+
+# Physical structure scan only
+sqladmin checkdb -d SalesDB --physical-only
+
+# Automated sandbox restore & CHECKDB verification workflow
+sqladmin checkdb -d SalesDB --sandbox
+```
+
+#### 17. SQL Agent Job Management (`sqladmin jobs`)
+```bash
+# List all SQL Agent jobs and status
+sqladmin jobs list
+
+# Show failed jobs in last 24 hours
+sqladmin jobs failed
+
+# Run or stop a specific SQL Agent job
+sqladmin jobs run -j "DBA - DailyBackup"
+sqladmin jobs stop -j "DBA - DailyBackup"
+```
+
+#### 18. Blocking & Deadlock Chain Analysis (`sqladmin blocking`)
+```bash
+# Analyze active blocking chains and head blockers
+sqladmin blocking
+
+# Filter minimum wait threshold (seconds)
+sqladmin blocking --min-duration 10
+```
+
+#### 19. Live Session Process Monitor (`sqladmin top`)
+```bash
+# Single-shot top active processes (CPU, Reads, Writes, Memory, Wait Type, Query Text)
+sqladmin top
+
+# Continuously monitor active sessions in terminal (watch mode)
+sqladmin top --watch --interval 2 --limit 10
+```
+
+#### 20. Automated Database Clone Pipeline (`sqladmin clone`)
+```bash
+# Clone database pipeline (Backup -> Restore -> PII Mask -> Shrink Log -> Fix Owner)
+sqladmin clone SalesDB DevDB --dry-run
+```
+
+#### 21. Multi-Server Fleet Orchestration (`sqladmin fleet`)
+```bash
+# Concurrently execute command across multi-server profiles defined in sqladmin.toml
+sqladmin fleet health --profiles prod,dev,staging
+```
+
+#### 22. Target Custom Config Path (`-c` / `--config`)
 If your TOML file is stored in a custom path (e.g. `~/.config/sqladmin/config.toml`):
 ```bash
 sqladmin -c ~/.config/sqladmin/config.toml health
