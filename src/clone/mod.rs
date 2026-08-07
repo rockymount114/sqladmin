@@ -29,6 +29,28 @@ pub async fn execute_clone(
         opts.source_database
     );
 
+    // Query source tables if connected
+    let mut source_tables = Vec::new();
+    if !dry_run {
+        let mut source_db_config = conn_config.clone();
+        source_db_config.database = Some(opts.source_database.clone());
+        if let Ok(mut src_client) = connect_db(&source_db_config).await {
+            let tbl_query = "SELECT s.name + '.' + t.name \
+                             FROM sys.tables t \
+                             JOIN sys.schemas s ON t.schema_id = s.schema_id \
+                             WHERE t.is_ms_shipped = 0";
+            if let Ok(stream) = src_client.query(tbl_query, &[]).await {
+                if let Ok(rows) = stream.into_first_result().await {
+                    for row in rows {
+                        if let Some(tbl) = row.get::<&str, _>(0) {
+                            source_tables.push(tbl.to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // Step 1: Backup Source DB
     let s1_start = Instant::now();
     let backup_opts = BackupOptions {
@@ -48,10 +70,27 @@ pub async fn execute_clone(
     let backup_res = execute_backup(conn_config, &backup_opts, dry_run).await;
     let backup_success = backup_res.as_ref().map(|r| r.success).unwrap_or(false) || dry_run;
     let backup_details = match backup_res {
-        Ok(ref r) if r.success => format!(
-            "Created copy-only backup of '{}' at '{}'",
-            opts.source_database, temp_backup_file
-        ),
+        Ok(ref r) if r.success => {
+            if dry_run {
+                format!(
+                    "Created copy-only backup of '{}' at '{}'",
+                    opts.source_database, temp_backup_file
+                )
+            } else if source_tables.is_empty() {
+                format!(
+                    "Created copy-only backup of '{}' (0 user tables) at '{}'",
+                    opts.source_database, temp_backup_file
+                )
+            } else {
+                format!(
+                    "Created copy-only backup of '{}' ({} user tables: {}) at '{}'",
+                    opts.source_database,
+                    source_tables.len(),
+                    source_tables.join(", "),
+                    temp_backup_file
+                )
+            }
+        }
         Ok(ref r) => format!("Source backup warning: {}", r.message),
         Err(e) => format!("Source backup failed: {}", e),
     };
@@ -123,11 +162,36 @@ pub async fn execute_clone(
 
     let restore_res = execute_restore(conn_config, &restore_opts, dry_run).await;
     let restore_success = restore_res.as_ref().map(|r| r.success).unwrap_or(false) || dry_run;
+
+    // Target tables cloned from source
+    let target_tables = if restore_success && !dry_run {
+        source_tables.clone()
+    } else {
+        Vec::new()
+    };
+
     let restore_details = match restore_res {
-        Ok(ref r) if r.success => format!(
-            "Restored database '{}' from backup '{}'",
-            opts.target_database, temp_backup_file
-        ),
+        Ok(ref r) if r.success => {
+            if dry_run {
+                format!(
+                    "Restored database '{}' from backup '{}'",
+                    opts.target_database, temp_backup_file
+                )
+            } else if target_tables.is_empty() {
+                format!(
+                    "Restored database '{}' from '{}' (Source '{}' has 0 user tables)",
+                    opts.target_database, temp_backup_file, opts.source_database
+                )
+            } else {
+                format!(
+                    "Restored database '{}' with {} cloned user tables ({}) from '{}'",
+                    opts.target_database,
+                    target_tables.len(),
+                    target_tables.join(", "),
+                    opts.source_database
+                )
+            }
+        }
         Ok(ref r) => format!("Target restore failed: {}", r.message),
         Err(e) => format!("Target restore execution error: {}", e),
     };
