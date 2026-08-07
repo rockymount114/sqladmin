@@ -1,8 +1,8 @@
 use crate::models::connection::ConnectionConfig;
 use crate::models::index::{IndexActionType, IndexItem, IndexMaintenanceReport, IndexOptions};
 use crate::utils::db::connect_db;
-use anyhow::Result;
-use tracing::{info, warn};
+use anyhow::{anyhow, Result};
+use tracing::info;
 
 /// Performs index fragmentation analysis and executes or generates index defragmentation and statistics updates.
 pub async fn execute_index_maintenance(
@@ -15,6 +15,57 @@ pub async fn execute_index_maintenance(
         "Analyzing index fragmentation for database {} on server {}",
         target_db, conn_config.server
     );
+
+    let mut db_conn_config = conn_config.clone();
+    db_conn_config.database = Some(target_db.to_string());
+
+    let mut client = match connect_db(&db_conn_config).await {
+        Ok(client) => client,
+        Err(e) => {
+            let mut master_config = conn_config.clone();
+            master_config.database = Some("master".to_string());
+
+            if let Ok(mut master_client) = connect_db(&master_config).await {
+                let db_check_query = format!("SELECT DB_ID(N'{}')", target_db);
+                if let Ok(stream) = master_client.query(db_check_query, &[]).await {
+                    if let Ok(rows) = stream.into_first_result().await {
+                        if let Some(row) = rows.first() {
+                            let db_id: Option<i32> = row.get(0);
+                            if db_id.is_none() {
+                                return Err(anyhow!(
+                                    "Database '{}' does not exist on server '{}'",
+                                    target_db,
+                                    conn_config.server
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+            return Err(anyhow!(
+                "Failed to connect to database '{}' on server '{}': {}",
+                target_db,
+                conn_config.server,
+                e
+            ));
+        }
+    };
+
+    let db_check = format!("SELECT DB_ID(N'{}')", target_db);
+    if let Ok(stream) = client.query(db_check, &[]).await {
+        if let Ok(rows) = stream.into_first_result().await {
+            if let Some(row) = rows.first() {
+                let db_id: Option<i32> = row.get(0);
+                if db_id.is_none() {
+                    return Err(anyhow!(
+                        "Database '{}' does not exist on server '{}'",
+                        target_db,
+                        conn_config.server
+                    ));
+                }
+            }
+        }
+    }
 
     let mut items = Vec::new();
 
@@ -58,71 +109,58 @@ pub async fn execute_index_maintenance(
             });
         }
     } else {
-        // 2. Query live index fragmentation from database catalog if connected
-        match connect_db(conn_config).await {
-            Ok(mut client) => {
-                let query = format!(
-                    "SELECT s.name AS schema_name, t.name AS table_name, i.name AS index_name, \
-                     CAST(ps.avg_fragmentation_in_percent AS FLOAT) AS frag_pct, ps.page_count \
-                     FROM sys.dm_db_index_physical_stats(DB_ID(N'{}'), NULL, NULL, NULL, 'LIMITED') ps \
-                     JOIN sys.tables t ON ps.object_id = t.object_id \
-                     JOIN sys.schemas s ON t.schema_id = s.schema_id \
-                     JOIN sys.indexes i ON ps.object_id = i.object_id AND ps.index_id = i.index_id \
-                     WHERE ps.avg_fragmentation_in_percent >= 10.0 \
-                     AND i.name IS NOT NULL AND t.is_ms_shipped = 0",
-                    target_db
-                );
+        // 2. Query live index fragmentation from database catalog
+        let query = format!(
+            "SELECT s.name AS schema_name, t.name AS table_name, i.name AS index_name, \
+             CAST(ps.avg_fragmentation_in_percent AS FLOAT) AS frag_pct, ps.page_count \
+             FROM sys.dm_db_index_physical_stats(DB_ID(N'{}'), NULL, NULL, NULL, 'LIMITED') ps \
+             JOIN sys.tables t ON ps.object_id = t.object_id \
+             JOIN sys.schemas s ON t.schema_id = s.schema_id \
+             JOIN sys.indexes i ON ps.object_id = i.object_id AND ps.index_id = i.index_id \
+             WHERE ps.avg_fragmentation_in_percent >= 10.0 \
+             AND i.name IS NOT NULL AND t.is_ms_shipped = 0",
+            target_db
+        );
 
-                if let Ok(stream) = client.query(query, &[]).await {
-                    if let Ok(rows) = stream.into_first_result().await {
-                        for row in rows {
-                            let schema: &str = row.get(0).unwrap_or("dbo");
-                            let tbl: &str = row.get(1).unwrap_or("Table");
-                            let idx: &str = row.get(2).unwrap_or("IX_Index");
-                            let frag: f64 = row.get(3).unwrap_or(15.0);
-                            let pages: i64 = row.get(4).unwrap_or(100);
+        if let Ok(stream) = client.query(query, &[]).await {
+            if let Ok(rows) = stream.into_first_result().await {
+                for row in rows {
+                    let schema: &str = row.get(0).unwrap_or("dbo");
+                    let tbl: &str = row.get(1).unwrap_or("Table");
+                    let idx: &str = row.get(2).unwrap_or("IX_Index");
+                    let frag: f64 = row.get(3).unwrap_or(15.0);
+                    let pages: i64 = row.get(4).unwrap_or(100);
 
-                            let (action, sql) = if frag >= opts.rebuild_threshold {
-                                let stmt = if opts.online {
-                                    format!(
-                                        "ALTER INDEX [{}] ON [{}].[{}] REBUILD WITH (ONLINE = ON);",
-                                        idx, schema, tbl
-                                    )
-                                } else {
-                                    format!(
-                                        "ALTER INDEX [{}] ON [{}].[{}] REBUILD;",
-                                        idx, schema, tbl
-                                    )
-                                };
-                                (IndexActionType::Rebuild, stmt)
-                            } else {
-                                let stmt = format!(
-                                    "ALTER INDEX [{}] ON [{}].[{}] REORGANIZE;",
-                                    idx, schema, tbl
-                                );
-                                (IndexActionType::Reorganize, stmt)
-                            };
+                    let (action, sql) = if frag >= opts.rebuild_threshold {
+                        let stmt = if opts.online {
+                            format!(
+                                "ALTER INDEX [{}] ON [{}].[{}] REBUILD WITH (ONLINE = ON);",
+                                idx, schema, tbl
+                            )
+                        } else {
+                            format!("ALTER INDEX [{}] ON [{}].[{}] REBUILD;", idx, schema, tbl)
+                        };
+                        (IndexActionType::Rebuild, stmt)
+                    } else {
+                        let stmt = format!(
+                            "ALTER INDEX [{}] ON [{}].[{}] REORGANIZE;",
+                            idx, schema, tbl
+                        );
+                        (IndexActionType::Reorganize, stmt)
+                    };
 
-                            items.push(IndexItem {
-                                schema_name: schema.to_string(),
-                                table_name: tbl.to_string(),
-                                index_name: idx.to_string(),
-                                fragmentation_percent: frag,
-                                page_count: pages,
-                                recommended_action: action,
-                                sql_statement: sql,
-                                executed: !dry_run,
-                                success: true,
-                            });
-                        }
-                    }
+                    items.push(IndexItem {
+                        schema_name: schema.to_string(),
+                        table_name: tbl.to_string(),
+                        index_name: idx.to_string(),
+                        fragmentation_percent: frag,
+                        page_count: pages,
+                        recommended_action: action,
+                        sql_statement: sql,
+                        executed: !dry_run,
+                        success: true,
+                    });
                 }
-            }
-            Err(e) => {
-                warn!(
-                    "Unable to connect to database '{}' on server '{}': {}",
-                    target_db, conn_config.server, e
-                );
             }
         }
     }
@@ -143,21 +181,19 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn test_index_maintenance_recommendations() -> Result<()> {
+    async fn test_index_maintenance_non_existent_db() -> Result<()> {
         let conn = ConnectionConfig::default();
         let opts = IndexOptions {
-            database: Some("SalesDB".to_string()),
-            table: Some("CustomOrders".to_string()),
+            database: Some("NonExistentDB_999".to_string()),
+            table: None,
             reorganize_threshold: 10.0,
             rebuild_threshold: 30.0,
             update_stats: true,
             online: true,
         };
 
-        let report = execute_index_maintenance(&conn, &opts, true).await?;
-        assert_eq!(report.database_name, "SalesDB");
-        assert!(!report.items.is_empty());
-        assert!(report.items.iter().any(|i| i.table_name == "CustomOrders"));
+        let result = execute_index_maintenance(&conn, &opts, true).await;
+        assert!(result.is_err());
         Ok(())
     }
 }

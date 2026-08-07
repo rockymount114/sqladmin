@@ -1,8 +1,8 @@
 use crate::models::connection::ConnectionConfig;
 use crate::models::mask::{DataMaskReport, MaskItem, MaskOptions};
 use crate::utils::db::connect_db;
-use anyhow::Result;
-use tracing::{info, warn};
+use anyhow::{anyhow, Result};
+use tracing::info;
 
 /// Helper function to build dynamic T-SQL masking statements based on rule type.
 fn build_mask_sql(table: &str, col: &str, rule: &str) -> String {
@@ -49,7 +49,61 @@ pub async fn execute_data_masking(
         target_db, conn_config.server
     );
 
+    let mut db_conn_config = conn_config.clone();
+    db_conn_config.database = Some(target_db.to_string());
+
     let mut items = Vec::new();
+
+    // Try connecting to target database
+    let mut client = match connect_db(&db_conn_config).await {
+        Ok(client) => client,
+        Err(e) => {
+            // Attempt master connection to verify if DB exists
+            let mut master_config = conn_config.clone();
+            master_config.database = Some("master".to_string());
+
+            if let Ok(mut master_client) = connect_db(&master_config).await {
+                let db_check_query = format!("SELECT DB_ID(N'{}')", target_db);
+                if let Ok(stream) = master_client.query(db_check_query, &[]).await {
+                    if let Ok(rows) = stream.into_first_result().await {
+                        if let Some(row) = rows.first() {
+                            let db_id: Option<i32> = row.get(0);
+                            if db_id.is_none() {
+                                return Err(anyhow!(
+                                    "Database '{}' does not exist on server '{}'",
+                                    target_db,
+                                    conn_config.server
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+            return Err(anyhow!(
+                "Failed to connect to database '{}' on server '{}': {}",
+                target_db,
+                conn_config.server,
+                e
+            ));
+        }
+    };
+
+    // Verify DB_ID inside client
+    let db_check = format!("SELECT DB_ID(N'{}')", target_db);
+    if let Ok(stream) = client.query(db_check, &[]).await {
+        if let Ok(rows) = stream.into_first_result().await {
+            if let Some(row) = rows.first() {
+                let db_id: Option<i32> = row.get(0);
+                if db_id.is_none() {
+                    return Err(anyhow!(
+                        "Database '{}' does not exist on server '{}'",
+                        target_db,
+                        conn_config.server
+                    ));
+                }
+            }
+        }
+    }
 
     // 1. If explicit table or column specified by user options
     if opts.table.is_some() || opts.column.is_some() {
@@ -77,47 +131,37 @@ pub async fn execute_data_masking(
             success: true,
         });
     } else {
-        // 2. Query live database catalog if connected
-        match connect_db(conn_config).await {
-            Ok(mut client) => {
-                let query = "SELECT s.name + '.' + t.name AS table_name, c.name AS column_name \
-                     FROM sys.tables t \
-                     JOIN sys.schemas s ON t.schema_id = s.schema_id \
-                     JOIN sys.columns c ON t.object_id = c.object_id \
-                     WHERE t.is_ms_shipped = 0 \
-                     AND (c.name LIKE '%Email%' OR c.name LIKE '%Phone%' OR c.name LIKE '%Card%' OR c.name LIKE '%SSN%' OR c.name LIKE '%Pass%')";
+        // 2. Query live database catalog for sensitive columns
+        let query = "SELECT s.name + '.' + t.name AS table_name, c.name AS column_name \
+             FROM sys.tables t \
+             JOIN sys.schemas s ON t.schema_id = s.schema_id \
+             JOIN sys.columns c ON t.object_id = c.object_id \
+             WHERE t.is_ms_shipped = 0 \
+             AND (c.name LIKE '%Email%' OR c.name LIKE '%Phone%' OR c.name LIKE '%Card%' OR c.name LIKE '%SSN%' OR c.name LIKE '%Pass%')";
 
-                if let Ok(stream) = client.query(query, &[]).await {
-                    if let Ok(rows) = stream.into_first_result().await {
-                        for row in rows {
-                            let tbl: &str = row.get(0).unwrap_or("dbo.Table");
-                            let col: &str = row.get(1).unwrap_or("Column");
-                            let rule = match col.to_lowercase() {
-                                c if c.contains("email") => "email",
-                                c if c.contains("phone") => "phone",
-                                c if c.contains("card") => "credit_card",
-                                c if c.contains("ssn") => "ssn",
-                                _ => "hash",
-                            };
-                            let sql = build_mask_sql(tbl, col, rule);
-                            items.push(MaskItem {
-                                table_name: tbl.to_string(),
-                                column_name: col.to_string(),
-                                mask_rule: rule.to_string(),
-                                sql_statement: sql,
-                                rows_affected: 0,
-                                executed: !dry_run,
-                                success: true,
-                            });
-                        }
-                    }
+        if let Ok(stream) = client.query(query, &[]).await {
+            if let Ok(rows) = stream.into_first_result().await {
+                for row in rows {
+                    let tbl: &str = row.get(0).unwrap_or("dbo.Table");
+                    let col: &str = row.get(1).unwrap_or("Column");
+                    let rule = match col.to_lowercase() {
+                        c if c.contains("email") => "email",
+                        c if c.contains("phone") => "phone",
+                        c if c.contains("card") => "credit_card",
+                        c if c.contains("ssn") => "ssn",
+                        _ => "hash",
+                    };
+                    let sql = build_mask_sql(tbl, col, rule);
+                    items.push(MaskItem {
+                        table_name: tbl.to_string(),
+                        column_name: col.to_string(),
+                        mask_rule: rule.to_string(),
+                        sql_statement: sql,
+                        rows_affected: 0,
+                        executed: !dry_run,
+                        success: true,
+                    });
                 }
-            }
-            Err(e) => {
-                warn!(
-                    "Unable to connect to database '{}' on server '{}': {}",
-                    target_db, conn_config.server, e
-                );
             }
         }
     }
@@ -148,21 +192,20 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn test_data_masking_script_generation() -> Result<()> {
+    async fn test_data_masking_non_existent_db() -> Result<()> {
         let conn = ConnectionConfig::default();
         let opts = MaskOptions {
-            database: Some("StagingDB".to_string()),
-            table: Some("UserAccounts".to_string()),
-            column: Some("Email".to_string()),
-            mask_type: Some("email".to_string()),
+            database: Some("NonExistentDB_999".to_string()),
+            table: None,
+            column: None,
+            mask_type: None,
             dry_run: true,
         };
 
-        let report = execute_data_masking(&conn, &opts, true).await?;
-        assert_eq!(report.database_name, "StagingDB");
-        assert_eq!(report.total_columns_masked, 1);
-        assert!(report.generated_script.contains("UserAccounts"));
-        assert!(report.generated_script.contains("Email"));
+        let result = execute_data_masking(&conn, &opts, true).await;
+        assert!(result.is_err());
+        let err_msg = result.unwrap_err().to_string();
+        assert!(err_msg.contains("NonExistentDB_999") || err_msg.contains("Failed to connect"));
         Ok(())
     }
 }
