@@ -35,11 +35,11 @@ pub async fn check_schema_drift(
             master_config.database = Some("master".to_string());
 
             if let Ok(mut master_client) = connect_db(&master_config).await {
-                let db_check_query = format!("SELECT DB_ID(N'{}')", target_db);
+                let db_check_query = format!("SELECT CAST(DB_ID(N'{}') AS INT)", target_db);
                 if let Ok(stream) = master_client.query(db_check_query, &[]).await {
                     if let Ok(rows) = stream.into_first_result().await {
                         if let Some(row) = rows.first() {
-                            let db_id: Option<i32> = row.get(0);
+                            let db_id: Option<i32> = row.try_get(0).ok().flatten();
                             if db_id.is_none() {
                                 return Err(anyhow!(
                                     "Database '{}' does not exist on server '{}'",
@@ -60,11 +60,11 @@ pub async fn check_schema_drift(
         }
     };
 
-    let db_check = format!("SELECT DB_ID(N'{}')", target_db);
+    let db_check = format!("SELECT CAST(DB_ID(N'{}') AS INT)", target_db);
     if let Ok(stream) = client.query(db_check, &[]).await {
         if let Ok(rows) = stream.into_first_result().await {
             if let Some(row) = rows.first() {
-                let db_id: Option<i32> = row.get(0);
+                let db_id: Option<i32> = row.try_get(0).ok().flatten();
                 if db_id.is_none() {
                     return Err(anyhow!(
                         "Database '{}' does not exist on server '{}'",
