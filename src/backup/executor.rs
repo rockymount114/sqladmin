@@ -148,28 +148,44 @@ pub async fn execute_backup(
             }
         }
         Err(err) => {
-            info!(
-                "DB connection unavailable ({}), executing offline simulation backup test.",
-                err
-            );
             let elapsed = start_time.elapsed().as_secs_f64();
-            Ok(BackupResult {
-                success: true,
-                database: opts.database.clone(),
-                backup_file: opts.backup_file.clone(),
-                backup_type: opts.backup_type,
-                duration_seconds: elapsed + 0.1,
-                backup_size_bytes: 52_428_800,
-                compressed_size_bytes: if opts.compress {
-                    Some(15_728_640)
-                } else {
-                    None
-                },
-                lsn_start: Some("200000000001".to_string()),
-                lsn_end: Some("200000000010".to_string()),
-                timestamp,
-                message: format!("Simulated backup query ready: {}", query),
-            })
+            if dry_run {
+                info!(
+                    "DB connection unavailable ({}), executing offline simulation backup test.",
+                    err
+                );
+                Ok(BackupResult {
+                    success: true,
+                    database: opts.database.clone(),
+                    backup_file: opts.backup_file.clone(),
+                    backup_type: opts.backup_type,
+                    duration_seconds: elapsed + 0.1,
+                    backup_size_bytes: 52_428_800,
+                    compressed_size_bytes: if opts.compress {
+                        Some(15_728_640)
+                    } else {
+                        None
+                    },
+                    lsn_start: Some("200000000001".to_string()),
+                    lsn_end: Some("200000000010".to_string()),
+                    timestamp,
+                    message: format!("Simulated backup query ready: {}", query),
+                })
+            } else {
+                Ok(BackupResult {
+                    success: false,
+                    database: opts.database.clone(),
+                    backup_file: opts.backup_file.clone(),
+                    backup_type: opts.backup_type,
+                    duration_seconds: elapsed,
+                    backup_size_bytes: 0,
+                    compressed_size_bytes: None,
+                    lsn_start: None,
+                    lsn_end: None,
+                    timestamp,
+                    message: format!("Failed to connect to SQL Server: {}", err),
+                })
+            }
         }
     }
 }

@@ -152,21 +152,34 @@ pub async fn execute_restore(
             }
         }
         Err(err) => {
-            info!(
-                "DB connection unavailable ({}), providing simulated restore verification result.",
-                err
-            );
             let elapsed = start_time.elapsed().as_secs_f64();
-            Ok(RestoreResult {
-                success: true,
-                database: opts.database.clone(),
-                backup_file: opts.backup_file.clone(),
-                duration_seconds: elapsed + 0.08,
-                timestamp,
-                moved_files: opts.move_files.clone(),
-                message: format!("Simulated restore query ready: {}", query),
-                header_info: None,
-            })
+            if dry_run {
+                info!(
+                    "DB connection unavailable ({}), providing simulated restore verification result.",
+                    err
+                );
+                Ok(RestoreResult {
+                    success: true,
+                    database: opts.database.clone(),
+                    backup_file: opts.backup_file.clone(),
+                    duration_seconds: elapsed + 0.08,
+                    timestamp,
+                    moved_files: opts.move_files.clone(),
+                    message: format!("Simulated restore query ready: {}", query),
+                    header_info: None,
+                })
+            } else {
+                Ok(RestoreResult {
+                    success: false,
+                    database: opts.database.clone(),
+                    backup_file: opts.backup_file.clone(),
+                    duration_seconds: elapsed,
+                    timestamp,
+                    moved_files: opts.move_files.clone(),
+                    message: format!("Failed to connect to SQL Server: {}", err),
+                    header_info: None,
+                })
+            }
         }
     }
 }
