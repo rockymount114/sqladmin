@@ -50,7 +50,38 @@ pub async fn connect_db(config: &ConnectionConfig) -> Result<SqlClient> {
 
     let client = Client::connect(tib_config, tcp.compat())
         .await
-        .with_context(|| format!("Failed to complete SQL Server login for {}", config.server))?;
+        .map_err(|e| {
+            let err_str = e.to_string();
+            let db_name = config.database.as_deref().unwrap_or("master");
+            let username = match &config.auth {
+                AuthType::Sql { username, .. } => username.as_str(),
+                _ => "sa",
+            };
+
+            if err_str.contains("Login failed") || err_str.contains("18456") {
+                anyhow::anyhow!(
+                    "Authentication failed for user '{}' on server '{}:{}'. Please specify password via '-p <PASSWORD>' or set 'password' in ~/.config/sqladmin/config.toml (Original Error: {})",
+                    username,
+                    config.server,
+                    config.port,
+                    e
+                )
+            } else if err_str.contains("Cannot open database") || err_str.contains("4060") {
+                anyhow::anyhow!(
+                    "Database '{}' does not exist on SQL Server '{}:{}'",
+                    db_name,
+                    config.server,
+                    config.port
+                )
+            } else {
+                anyhow::anyhow!(
+                    "Failed to complete SQL Server login for {}:{}: {}",
+                    config.server,
+                    config.port,
+                    e
+                )
+            }
+        })?;
 
     debug!("Successfully connected to SQL Server");
     Ok(client)
