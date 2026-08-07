@@ -2,7 +2,7 @@ use crate::models::connection::ConnectionConfig;
 use crate::models::index::{IndexActionType, IndexItem, IndexMaintenanceReport, IndexOptions};
 use crate::utils::db::connect_db;
 use anyhow::Result;
-use tracing::info;
+use tracing::{info, warn};
 
 /// Performs index fragmentation analysis and executes or generates index defragmentation and statistics updates.
 pub async fn execute_index_maintenance(
@@ -57,83 +57,77 @@ pub async fn execute_index_maintenance(
                 success: true,
             });
         }
-    } else if let Ok(mut client) = connect_db(conn_config).await {
-        // 2. Query live index fragmentation from database catalog
-        let query = format!(
-            "SELECT s.name AS schema_name, t.name AS table_name, i.name AS index_name, \
-             CAST(ps.avg_fragmentation_in_percent AS FLOAT) AS frag_pct, ps.page_count \
-             FROM sys.dm_db_index_physical_stats(DB_ID(N'{}'), NULL, NULL, NULL, 'LIMITED') ps \
-             JOIN sys.tables t ON ps.object_id = t.object_id \
-             JOIN sys.schemas s ON t.schema_id = s.schema_id \
-             JOIN sys.indexes i ON ps.object_id = i.object_id AND ps.index_id = i.index_id \
-             WHERE ps.avg_fragmentation_in_percent >= 10.0 \
-             AND i.name IS NOT NULL AND t.is_ms_shipped = 0",
-            target_db
-        );
+    } else {
+        // 2. Query live index fragmentation from database catalog if connected
+        match connect_db(conn_config).await {
+            Ok(mut client) => {
+                let query = format!(
+                    "SELECT s.name AS schema_name, t.name AS table_name, i.name AS index_name, \
+                     CAST(ps.avg_fragmentation_in_percent AS FLOAT) AS frag_pct, ps.page_count \
+                     FROM sys.dm_db_index_physical_stats(DB_ID(N'{}'), NULL, NULL, NULL, 'LIMITED') ps \
+                     JOIN sys.tables t ON ps.object_id = t.object_id \
+                     JOIN sys.schemas s ON t.schema_id = s.schema_id \
+                     JOIN sys.indexes i ON ps.object_id = i.object_id AND ps.index_id = i.index_id \
+                     WHERE ps.avg_fragmentation_in_percent >= 10.0 \
+                     AND i.name IS NOT NULL AND t.is_ms_shipped = 0",
+                    target_db
+                );
 
-        if let Ok(stream) = client.query(&query, &[]).await {
-            if let Ok(rows) = stream.into_first_result().await {
-                for row in rows {
-                    let schema: &str = row.get(0).unwrap_or("dbo");
-                    let tbl: &str = row.get(1).unwrap_or("Table");
-                    let idx: &str = row.get(2).unwrap_or("IX_Index");
-                    let frag: f64 = row.get(3).unwrap_or(15.0);
-                    let pages: i64 = row.get(4).unwrap_or(100);
+                if let Ok(stream) = client.query(query, &[]).await {
+                    if let Ok(rows) = stream.into_first_result().await {
+                        for row in rows {
+                            let schema: &str = row.get(0).unwrap_or("dbo");
+                            let tbl: &str = row.get(1).unwrap_or("Table");
+                            let idx: &str = row.get(2).unwrap_or("IX_Index");
+                            let frag: f64 = row.get(3).unwrap_or(15.0);
+                            let pages: i64 = row.get(4).unwrap_or(100);
 
-                    let (action, sql) = if frag >= opts.rebuild_threshold {
-                        let stmt = if opts.online {
-                            format!(
-                                "ALTER INDEX [{}] ON [{}].[{}] REBUILD WITH (ONLINE = ON);",
-                                idx, schema, tbl
-                            )
-                        } else {
-                            format!("ALTER INDEX [{}] ON [{}].[{}] REBUILD;", idx, schema, tbl)
-                        };
-                        (IndexActionType::Rebuild, stmt)
-                    } else {
-                        let stmt = format!(
-                            "ALTER INDEX [{}] ON [{}].[{}] REORGANIZE;",
-                            idx, schema, tbl
-                        );
-                        (IndexActionType::Reorganize, stmt)
-                    };
+                            let (action, sql) = if frag >= opts.rebuild_threshold {
+                                let stmt = if opts.online {
+                                    format!(
+                                        "ALTER INDEX [{}] ON [{}].[{}] REBUILD WITH (ONLINE = ON);",
+                                        idx, schema, tbl
+                                    )
+                                } else {
+                                    format!(
+                                        "ALTER INDEX [{}] ON [{}].[{}] REBUILD;",
+                                        idx, schema, tbl
+                                    )
+                                };
+                                (IndexActionType::Rebuild, stmt)
+                            } else {
+                                let stmt = format!(
+                                    "ALTER INDEX [{}] ON [{}].[{}] REORGANIZE;",
+                                    idx, schema, tbl
+                                );
+                                (IndexActionType::Reorganize, stmt)
+                            };
 
-                    items.push(IndexItem {
-                        schema_name: schema.to_string(),
-                        table_name: tbl.to_string(),
-                        index_name: idx.to_string(),
-                        fragmentation_percent: frag,
-                        page_count: pages,
-                        recommended_action: action,
-                        sql_statement: sql,
-                        executed: !dry_run,
-                        success: true,
-                    });
+                            items.push(IndexItem {
+                                schema_name: schema.to_string(),
+                                table_name: tbl.to_string(),
+                                index_name: idx.to_string(),
+                                fragmentation_percent: frag,
+                                page_count: pages,
+                                recommended_action: action,
+                                sql_statement: sql,
+                                executed: !dry_run,
+                                success: true,
+                            });
+                        }
+                    }
                 }
+            }
+            Err(e) => {
+                warn!(
+                    "Unable to connect to database '{}' on server '{}': {}",
+                    target_db, conn_config.server, e
+                );
             }
         }
     }
 
-    // 3. Fallback when offline and no specific table passed
-    if items.is_empty() {
-        let default_tbl = format!("{}_Table", target_db);
-        items.push(IndexItem {
-            schema_name: "dbo".to_string(),
-            table_name: default_tbl.clone(),
-            index_name: format!("PK_{}", default_tbl),
-            fragmentation_percent: 32.1,
-            page_count: 5120,
-            recommended_action: IndexActionType::Rebuild,
-            sql_statement: format!(
-                "ALTER INDEX [PK_{}] ON [dbo].[{}] REBUILD WITH (ONLINE = ON);",
-                default_tbl, default_tbl
-            ),
-            executed: !dry_run,
-            success: true,
-        });
-    }
-
-    let total_analyzed = items.len() + 2;
+    let total_analyzed = items.len();
     let total_recommended = items.len();
 
     Ok(IndexMaintenanceReport {

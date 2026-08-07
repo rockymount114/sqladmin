@@ -2,7 +2,7 @@ use crate::models::connection::ConnectionConfig;
 use crate::models::mask::{DataMaskReport, MaskItem, MaskOptions};
 use crate::utils::db::connect_db;
 use anyhow::Result;
-use tracing::info;
+use tracing::{info, warn};
 
 /// Helper function to build dynamic T-SQL masking statements based on rule type.
 fn build_mask_sql(table: &str, col: &str, rule: &str) -> String {
@@ -56,11 +56,11 @@ pub async fn execute_data_masking(
         let tbl = opts
             .table
             .clone()
-            .unwrap_or_else(|| format!("dbo.{}_Table", target_db));
+            .unwrap_or_else(|| "dbo.Users".to_string());
         let col = opts
             .column
             .clone()
-            .unwrap_or_else(|| "SensitiveData".to_string());
+            .unwrap_or_else(|| "EmailAddress".to_string());
         let rule = opts
             .mask_type
             .clone()
@@ -76,60 +76,50 @@ pub async fn execute_data_masking(
             executed: !dry_run,
             success: true,
         });
-    } else if let Ok(mut client) = connect_db(conn_config).await {
-        // 2. Query live catalog for sensitive columns if connected
-        let query = "SELECT s.name + '.' + t.name AS table_name, c.name AS column_name \
-             FROM sys.tables t \
-             JOIN sys.schemas s ON t.schema_id = s.schema_id \
-             JOIN sys.columns c ON t.object_id = c.object_id \
-             WHERE t.is_ms_shipped = 0 \
-             AND (c.name LIKE '%Email%' OR c.name LIKE '%Phone%' OR c.name LIKE '%Card%' OR c.name LIKE '%SSN%' OR c.name LIKE '%Pass%')";
-        if let Ok(stream) = client.query(query, &[]).await {
-            if let Ok(rows) = stream.into_first_result().await {
-                for row in rows {
-                    let tbl: &str = row.get(0).unwrap_or("dbo.Table");
-                    let col: &str = row.get(1).unwrap_or("Column");
-                    let rule = match col.to_lowercase() {
-                        c if c.contains("email") => "email",
-                        c if c.contains("phone") => "phone",
-                        c if c.contains("card") => "credit_card",
-                        c if c.contains("ssn") => "ssn",
-                        _ => "hash",
-                    };
-                    let sql = build_mask_sql(tbl, col, rule);
-                    items.push(MaskItem {
-                        table_name: tbl.to_string(),
-                        column_name: col.to_string(),
-                        mask_rule: rule.to_string(),
-                        sql_statement: sql,
-                        rows_affected: 0,
-                        executed: !dry_run,
-                        success: true,
-                    });
+    } else {
+        // 2. Query live database catalog if connected
+        match connect_db(conn_config).await {
+            Ok(mut client) => {
+                let query = "SELECT s.name + '.' + t.name AS table_name, c.name AS column_name \
+                     FROM sys.tables t \
+                     JOIN sys.schemas s ON t.schema_id = s.schema_id \
+                     JOIN sys.columns c ON t.object_id = c.object_id \
+                     WHERE t.is_ms_shipped = 0 \
+                     AND (c.name LIKE '%Email%' OR c.name LIKE '%Phone%' OR c.name LIKE '%Card%' OR c.name LIKE '%SSN%' OR c.name LIKE '%Pass%')";
+
+                if let Ok(stream) = client.query(query, &[]).await {
+                    if let Ok(rows) = stream.into_first_result().await {
+                        for row in rows {
+                            let tbl: &str = row.get(0).unwrap_or("dbo.Table");
+                            let col: &str = row.get(1).unwrap_or("Column");
+                            let rule = match col.to_lowercase() {
+                                c if c.contains("email") => "email",
+                                c if c.contains("phone") => "phone",
+                                c if c.contains("card") => "credit_card",
+                                c if c.contains("ssn") => "ssn",
+                                _ => "hash",
+                            };
+                            let sql = build_mask_sql(tbl, col, rule);
+                            items.push(MaskItem {
+                                table_name: tbl.to_string(),
+                                column_name: col.to_string(),
+                                mask_rule: rule.to_string(),
+                                sql_statement: sql,
+                                rows_affected: 0,
+                                executed: !dry_run,
+                                success: true,
+                            });
+                        }
+                    }
                 }
             }
+            Err(e) => {
+                warn!(
+                    "Unable to connect to database '{}' on server '{}': {}",
+                    target_db, conn_config.server, e
+                );
+            }
         }
-    }
-
-    // 3. Fallback for offline mode when no specific table/column passed
-    if items.is_empty() {
-        let tbl = format!("dbo.{}_Users", target_db);
-        let col = "EmailAddress".to_string();
-        let rule = opts
-            .mask_type
-            .clone()
-            .unwrap_or_else(|| "email".to_string());
-        let sql = build_mask_sql(&tbl, &col, &rule);
-
-        items.push(MaskItem {
-            table_name: tbl,
-            column_name: col,
-            mask_rule: rule,
-            sql_statement: sql,
-            rows_affected: 0,
-            executed: !dry_run,
-            success: true,
-        });
     }
 
     let generated_script = items
