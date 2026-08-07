@@ -257,7 +257,11 @@ pub async fn execute_clone(
             target_config.database = Some(opts.target_database.clone());
             if let Ok(mut client) = connect_db(&target_config).await {
                 let shrink_sql = format!("DBCC SHRINKDATABASE(N'{}')", opts.target_database);
-                if let Err(e) = client.query(shrink_sql, &[]).await {
+                let res = match client.query(shrink_sql, &[]).await {
+                    Ok(stream) => stream.into_first_result().await.map(|_| ()),
+                    Err(e) => Err(e),
+                };
+                if let Err(e) = res {
                     shrink_success = false;
                     shrink_details = format!("Log shrink info: {}", e);
                 }
@@ -286,7 +290,11 @@ pub async fn execute_clone(
                     "ALTER AUTHORIZATION ON DATABASE::[{}] TO [sa];",
                     opts.target_database
                 );
-                if let Err(e) = client.query(owner_sql, &[]).await {
+                let res = match client.query(owner_sql, &[]).await {
+                    Ok(stream) => stream.into_first_result().await.map(|_| ()),
+                    Err(e) => Err(e),
+                };
+                if let Err(e) = res {
                     owner_success = false;
                     owner_details = format!("Owner mapping info: {}", e);
                 }

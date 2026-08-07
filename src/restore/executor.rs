@@ -21,7 +21,16 @@ pub fn build_restore_query(opts: &RestoreOptions) -> String {
         return format!("RESTORE FILELISTONLY FROM DISK = N'{}'", opts.backup_file);
     }
 
-    let mut parts = vec![format!(
+    let mut stmts = Vec::new();
+
+    if opts.replace {
+        stmts.push(format!(
+            "IF EXISTS (SELECT 1 FROM sys.databases WHERE name = N'{}') ALTER DATABASE [{}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;",
+            opts.database, opts.database
+        ));
+    }
+
+    let mut restore_stmt = vec![format!(
         "RESTORE DATABASE [{}] FROM DISK = N'{}'",
         opts.database, opts.backup_file
     )];
@@ -46,10 +55,19 @@ pub fn build_restore_query(opts: &RestoreOptions) -> String {
     }
 
     if !with_clauses.is_empty() {
-        parts.push(format!("WITH {}", with_clauses.join(", ")));
+        restore_stmt.push(format!("WITH {}", with_clauses.join(", ")));
     }
 
-    parts.join(" ")
+    stmts.push(format!("{};", restore_stmt.join(" ")));
+
+    if opts.replace {
+        stmts.push(format!(
+            "IF EXISTS (SELECT 1 FROM sys.databases WHERE name = N'{}') ALTER DATABASE [{}] SET MULTI_USER;",
+            opts.database, opts.database
+        ));
+    }
+
+    stmts.join(" ")
 }
 
 /// Execute database restore operation.
@@ -125,7 +143,10 @@ pub async fn execute_restore(
 
     match connect_db(conn_config).await {
         Ok(mut client) => {
-            let res = client.execute(&query, &[]).await;
+            let res = match client.query(&query, &[]).await {
+                Ok(stream) => stream.into_first_result().await.map(|_| ()),
+                Err(e) => Err(e),
+            };
             let elapsed = start_time.elapsed().as_secs_f64();
 
             match res {

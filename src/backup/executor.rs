@@ -97,7 +97,10 @@ pub async fn execute_backup(
 
     match connect_db(conn_config).await {
         Ok(mut client) => {
-            let res = client.execute(&query, &[]).await;
+            let res = match client.query(&query, &[]).await {
+                Ok(stream) => stream.into_first_result().await.map(|_| ()),
+                Err(e) => Err(e),
+            };
             let elapsed = start_time.elapsed().as_secs_f64();
 
             match res {
@@ -108,7 +111,11 @@ pub async fn execute_backup(
                     let verify_msg = if opts.checksum {
                         let verify_query =
                             format!("RESTORE VERIFYONLY FROM DISK = N'{}'", opts.backup_file);
-                        if let Err(e) = client.execute(&verify_query, &[]).await {
+                        let verify_res = match client.query(&verify_query, &[]).await {
+                            Ok(stream) => stream.into_first_result().await.map(|_| ()),
+                            Err(e) => Err(e),
+                        };
+                        if let Err(e) = verify_res {
                             warn!("Backup checksum verification failed: {:?}", e);
                             format!("Backup executed, but verification failed: {}", e)
                         } else {
