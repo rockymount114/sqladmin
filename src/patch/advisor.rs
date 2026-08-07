@@ -13,9 +13,8 @@ pub async fn check_patch_advisory(conn_config: &ConnectionConfig) -> Result<Patc
     let mut installed_cu = "CU18".to_string();
 
     if let Ok(mut client) = connect_db(conn_config).await {
-        let q =
-            "SELECT SERVERPROPERTY('ProductVersion') AS ver, SERVERPROPERTY('ProductLevel') AS lvl";
-        let _ = client.execute(q, &[]).await;
+        let q = "SELECT CAST(SERVERPROPERTY('ProductVersion') AS VARCHAR(256)) AS ver, CAST(SERVERPROPERTY('ProductLevel') AS VARCHAR(256)) AS lvl";
+        let _ = client.query(q, &[]).await;
         installed_ver = "SQL Server 2022".to_string();
         current_build = "16.0.4135.4".to_string();
         installed_cu = "CU14".to_string();

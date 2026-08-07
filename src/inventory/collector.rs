@@ -83,8 +83,8 @@ pub async fn collect_inventory(conn_config: &ConnectionConfig) -> Result<Instanc
     ];
 
     if let Ok(mut client) = connect_db(conn_config).await {
-        let q = "SELECT @@VERSION AS ver, SERVERPROPERTY('Edition') AS edition, SERVERPROPERTY('ProductVersion') AS product_version";
-        let _ = client.execute(q, &[]).await;
+        let q = "SELECT @@VERSION AS ver, CAST(SERVERPROPERTY('Edition') AS VARCHAR(256)) AS edition, CAST(SERVERPROPERTY('ProductVersion') AS VARCHAR(256)) AS product_version";
+        let _ = client.query(q, &[]).await;
     }
 
     Ok(InstanceInventory {
