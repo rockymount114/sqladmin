@@ -41,8 +41,14 @@ cd sqladmin
 # Build optimized release binary
 cargo build --release
 
-# The binary will be compiled to target/release/sqladmin
+# Run the newly compiled binary directly:
 ./target/release/sqladmin --version
+./target/release/sqladmin ag
+
+# To update your system $PATH so running plain 'sqladmin' uses the new build:
+cargo install --path .
+# OR:
+sudo cp target/release/sqladmin /usr/local/bin/
 ```
 
 ---
@@ -55,13 +61,18 @@ When your connection details are configured in `sqladmin.toml` or `~/.config/sql
 
 ### Step 1: Make `sqladmin` Accessible
 
-After building the release version (`cargo build --release`), your binary is compiled at `target/release/sqladmin`. You can run it directly or make it system-wide:
+After building the release version (`cargo build --release`), your binary is compiled at `./target/release/sqladmin`. Running `sqladmin` without installing will invoke whatever version is installed in your system `$PATH`.
+
+To make the new build accessible system-wide:
 
 ```bash
-# Option A: Install binary system-wide (requires sudo)
+# Option A: Install binary into ~/.cargo/bin
+cargo install --path .
+
+# Option B: Install binary system-wide (requires sudo)
 sudo cp target/release/sqladmin /usr/local/bin/
 
-# Option B: Add shell alias
+# Option C: Add shell alias in your current terminal
 alias sqladmin="$(pwd)/target/release/sqladmin"
 
 # Verify binary version
