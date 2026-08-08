@@ -7,9 +7,164 @@ use crate::models::mask::MaskOptions;
 use crate::models::restore::{DatabaseFileMapping, RestoreOptions};
 use crate::restore::execute_restore;
 use crate::utils::db::connect_db;
-use anyhow::Result;
+use anyhow::{anyhow, Result};
 use std::time::Instant;
 use tracing::info;
+
+/// Summary of database objects found in catalog.
+#[derive(Debug, Clone, Default)]
+pub struct DatabaseObjectSummary {
+    pub user_tables: usize,
+    pub views: usize,
+    pub stored_procedures: usize,
+    pub functions: usize,
+    pub triggers: usize,
+    pub indexes: usize,
+    pub table_names: Vec<String>,
+}
+
+impl DatabaseObjectSummary {
+    /// Formats a concise description of database objects.
+    pub fn summary_string(&self) -> String {
+        let tables_desc = if self.user_tables == 0 {
+            "0 user tables".to_string()
+        } else if self.table_names.is_empty() {
+            format!("{} user tables", self.user_tables)
+        } else {
+            format!("{} user tables: {}", self.user_tables, self.table_names.join(", "))
+        };
+
+        format!(
+            "{}, {} views, {} procedures, {} functions, {} triggers, {} indexes",
+            tables_desc, self.views, self.stored_procedures, self.functions, self.triggers, self.indexes
+        )
+    }
+}
+
+/// Helper function to discover instance default data directory on SQL Server host.
+pub async fn get_default_data_dir(conn_config: &ConnectionConfig) -> String {
+    let mut master_config = conn_config.clone();
+    master_config.database = Some("master".to_string());
+    if let Ok(mut client) = connect_db(&master_config).await {
+        let query = "SELECT CAST(SERVERPROPERTY('InstanceDefaultDataPath') AS NVARCHAR(400)) AS DefaultData";
+        if let Ok(stream) = client.query(query, &[]).await {
+            if let Ok(rows) = stream.into_first_result().await {
+                if let Some(row) = rows.first() {
+                    if let Some(path) = row.get::<&str, _>(0) {
+                        if !path.is_empty() {
+                            return path.trim_end_matches('\\').trim_end_matches('/').to_string();
+                        }
+                    }
+                }
+            }
+        }
+
+        let fallback_query = "SELECT physical_name FROM sys.master_files WHERE database_id = 1 AND file_id = 1";
+        if let Ok(stream) = client.query(fallback_query, &[]).await {
+            if let Ok(rows) = stream.into_first_result().await {
+                if let Some(row) = rows.first() {
+                    if let Some(path) = row.get::<&str, _>(0) {
+                        if let Some(parent) = std::path::Path::new(path).parent() {
+                            return parent.to_string_lossy().to_string();
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    "/var/opt/mssql/data".to_string()
+}
+
+/// Helper function to query database objects (tables, views, procedures, functions, triggers, indexes).
+pub async fn query_database_objects(
+    conn_config: &ConnectionConfig,
+    db_name: &str,
+) -> Result<DatabaseObjectSummary> {
+    let mut master_config = conn_config.clone();
+    master_config.database = Some("master".to_string());
+    let mut client = connect_db(&master_config).await?;
+
+    let check_query = format!("SELECT CAST(DB_ID(N'{}') AS INT)", db_name.replace('\'', "''"));
+    let db_exists = if let Ok(stream) = client.query(check_query, &[]).await {
+        if let Ok(rows) = stream.into_first_result().await {
+            if let Some(row) = rows.first() {
+                let id: Option<i32> = row.try_get(0).ok().flatten();
+                id.is_some()
+            } else {
+                false
+            }
+        } else {
+            false
+        }
+    } else {
+        false
+    };
+
+    if !db_exists {
+        return Err(anyhow!(
+            "Database '{}' does not exist on server '{}'",
+            db_name,
+            conn_config.server
+        ));
+    }
+
+    let use_sql = format!("USE [{}];", db_name);
+    if let Ok(stream) = client.query(use_sql, &[]).await {
+        let _ = stream.into_results().await;
+    }
+
+    let mut summary = DatabaseObjectSummary::default();
+
+    let query = format!(
+        "USE [{}]; SELECT \
+        (SELECT COUNT(*) FROM sys.tables WHERE is_ms_shipped = 0) AS tables, \
+        (SELECT COUNT(*) FROM sys.views WHERE is_ms_shipped = 0) AS views, \
+        (SELECT COUNT(*) FROM sys.procedures WHERE is_ms_shipped = 0) AS sps, \
+        (SELECT COUNT(*) FROM sys.objects WHERE type IN ('FN', 'IF', 'TF', 'AF') AND is_ms_shipped = 0) AS funcs, \
+        (SELECT COUNT(*) FROM sys.triggers WHERE is_ms_shipped = 0) AS trgs, \
+        (SELECT COUNT(*) FROM sys.indexes WHERE is_hypothetical = 0 AND type > 0 AND object_id IN (SELECT object_id FROM sys.tables WHERE is_ms_shipped = 0)) AS idxs;",
+        db_name
+    );
+
+    if let Ok(stream) = client.query(&query, &[]).await {
+        if let Ok(result_sets) = stream.into_results().await {
+            for rows in result_sets {
+                if let Some(row) = rows.first() {
+                    summary.user_tables = row.get::<i32, _>(0).unwrap_or(0) as usize;
+                    summary.views = row.get::<i32, _>(1).unwrap_or(0) as usize;
+                    summary.stored_procedures = row.get::<i32, _>(2).unwrap_or(0) as usize;
+                    summary.functions = row.get::<i32, _>(3).unwrap_or(0) as usize;
+                    summary.triggers = row.get::<i32, _>(4).unwrap_or(0) as usize;
+                    summary.indexes = row.get::<i32, _>(5).unwrap_or(0) as usize;
+                }
+            }
+        }
+    }
+
+    let tbl_query = format!(
+        "USE [{}]; SELECT s.name + '.' + t.name \
+         FROM sys.tables t \
+         JOIN sys.schemas s ON t.schema_id = s.schema_id \
+         WHERE t.is_ms_shipped = 0 \
+         ORDER BY s.name, t.name;",
+        db_name
+    );
+
+    if let Ok(stream) = client.query(&tbl_query, &[]).await {
+        if let Ok(result_sets) = stream.into_results().await {
+            for rows in result_sets {
+                for row in rows {
+                    if let Some(t) = row.get::<&str, _>(0) {
+                        summary.table_names.push(t.to_string());
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(summary)
+}
 
 /// Performs an end-to-end database cloning workflow: Backup -> Restore Target -> Data Masking -> Shrink Log -> Fix Owner.
 pub async fn execute_clone(
@@ -24,32 +179,42 @@ pub async fn execute_clone(
     );
 
     let mut steps = Vec::new();
+
+    let default_data_dir = if !dry_run {
+        get_default_data_dir(conn_config).await
+    } else {
+        "/var/opt/mssql/data".to_string()
+    };
+
     let temp_backup_file = format!(
-        "/var/opt/mssql/data/sqladmin_clone_{}.bak",
-        opts.source_database
+        "{}/sqladmin_clone_{}.bak",
+        default_data_dir, opts.source_database
     );
 
-    // Query source tables if connected
-    let mut source_tables = Vec::new();
-    if !dry_run {
-        let mut source_db_config = conn_config.clone();
-        source_db_config.database = Some(opts.source_database.clone());
-        if let Ok(mut src_client) = connect_db(&source_db_config).await {
-            let tbl_query = "SELECT s.name + '.' + t.name \
-                             FROM sys.tables t \
-                             JOIN sys.schemas s ON t.schema_id = s.schema_id \
-                             WHERE t.is_ms_shipped = 0";
-            if let Ok(stream) = src_client.query(tbl_query, &[]).await {
-                if let Ok(rows) = stream.into_first_result().await {
-                    for row in rows {
-                        if let Some(tbl) = row.get::<&str, _>(0) {
-                            source_tables.push(tbl.to_string());
-                        }
-                    }
-                }
+    // Query source database objects
+    let source_summary = if !dry_run {
+        match query_database_objects(conn_config, &opts.source_database).await {
+            Ok(summary) => summary,
+            Err(e) => {
+                return Err(anyhow!(
+                    "Source database '{}' does not exist or is not accessible on server '{}': {}",
+                    opts.source_database,
+                    conn_config.server,
+                    e
+                ));
             }
         }
-    }
+    } else {
+        DatabaseObjectSummary {
+            user_tables: 1,
+            views: 0,
+            stored_procedures: 0,
+            functions: 0,
+            triggers: 0,
+            indexes: 1,
+            table_names: vec!["dbo.Users".to_string()],
+        }
+    };
 
     // Step 1: Backup Source DB
     let s1_start = Instant::now();
@@ -76,17 +241,11 @@ pub async fn execute_clone(
                     "Created copy-only backup of '{}' at '{}'",
                     opts.source_database, temp_backup_file
                 )
-            } else if source_tables.is_empty() {
-                format!(
-                    "Created copy-only backup of '{}' (0 user tables) at '{}'",
-                    opts.source_database, temp_backup_file
-                )
             } else {
                 format!(
-                    "Created copy-only backup of '{}' ({} user tables: {}) at '{}'",
+                    "Created copy-only backup of '{}' ({}) at '{}'",
                     opts.source_database,
-                    source_tables.len(),
-                    source_tables.join(", "),
+                    source_summary.summary_string(),
                     temp_backup_file
                 )
             }
@@ -123,7 +282,7 @@ pub async fn execute_clone(
         if let Ok(mut client) = connect_db(&master_config).await {
             let file_list_query =
                 format!("RESTORE FILELISTONLY FROM DISK = N'{}'", temp_backup_file);
-            if let Ok(stream) = client.query(file_list_query, &[]).await {
+            if let Ok(stream) = client.simple_query(&file_list_query).await {
                 if let Ok(rows) = stream.into_first_result().await {
                     for row in rows {
                         let logical: &str = row.get(0).unwrap_or("Data");
@@ -132,8 +291,8 @@ pub async fn execute_clone(
 
                         let ext = if file_type == "L" { "ldf" } else { "mdf" };
                         let new_path = format!(
-                            "/var/opt/mssql/data/{}_{}.{}",
-                            opts.target_database, logical, ext
+                            "{}/{}_{}.{}",
+                            default_data_dir, opts.target_database, logical, ext
                         );
 
                         move_files.push(DatabaseFileMapping {
@@ -157,17 +316,19 @@ pub async fn execute_clone(
         verify_only: false,
         header_only: false,
         file_list_only: false,
-        auto_move_target_dir: Some("/var/opt/mssql/data".to_string()),
+        auto_move_target_dir: Some(default_data_dir.clone()),
     };
 
     let restore_res = execute_restore(conn_config, &restore_opts, dry_run).await;
     let restore_success = restore_res.as_ref().map(|r| r.success).unwrap_or(false) || dry_run;
 
-    // Target tables cloned from source
-    let target_tables = if restore_success && !dry_run {
-        source_tables.clone()
+    // Target objects cloned from source
+    let target_summary = if restore_success && !dry_run {
+        query_database_objects(conn_config, &opts.target_database)
+            .await
+            .unwrap_or_else(|_| source_summary.clone())
     } else {
-        Vec::new()
+        DatabaseObjectSummary::default()
     };
 
     let restore_details = match restore_res {
@@ -177,17 +338,11 @@ pub async fn execute_clone(
                     "Restored database '{}' from backup '{}'",
                     opts.target_database, temp_backup_file
                 )
-            } else if target_tables.is_empty() {
-                format!(
-                    "Restored database '{}' from '{}' (Source '{}' has 0 user tables)",
-                    opts.target_database, temp_backup_file, opts.source_database
-                )
             } else {
                 format!(
-                    "Restored database '{}' with {} cloned user tables ({}) from '{}'",
+                    "Restored database '{}' with {} from '{}'",
                     opts.target_database,
-                    target_tables.len(),
-                    target_tables.join(", "),
+                    target_summary.summary_string(),
                     opts.source_database
                 )
             }
@@ -258,7 +413,7 @@ pub async fn execute_clone(
             if let Ok(mut client) = connect_db(&target_config).await {
                 let shrink_sql = format!("DBCC SHRINKDATABASE(N'{}')", opts.target_database);
                 let res = match client.query(shrink_sql, &[]).await {
-                    Ok(stream) => stream.into_first_result().await.map(|_| ()),
+                    Ok(stream) => stream.into_results().await.map(|_| ()),
                     Err(e) => Err(e),
                 };
                 if let Err(e) = res {
@@ -291,7 +446,7 @@ pub async fn execute_clone(
                     opts.target_database
                 );
                 let res = match client.query(owner_sql, &[]).await {
-                    Ok(stream) => stream.into_first_result().await.map(|_| ()),
+                    Ok(stream) => stream.into_results().await.map(|_| ()),
                     Err(e) => Err(e),
                 };
                 if let Err(e) = res {

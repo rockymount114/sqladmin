@@ -166,6 +166,31 @@ pub async fn execute_data_masking(
         }
     }
 
+    // If not dry-run, execute masking statements on target database
+    if !dry_run {
+        for item in &mut items {
+            let res = match client.query(&item.sql_statement, &[]).await {
+                Ok(stream) => match stream.into_results().await {
+                    Ok(result_sets) => {
+                        let total_rows: u64 = result_sets
+                            .iter()
+                            .map(|rs| rs.len() as u64)
+                            .sum();
+                        item.rows_affected = total_rows;
+                        item.success = true;
+                        Ok(())
+                    }
+                    Err(e) => Err(e),
+                },
+                Err(e) => Err(e),
+            };
+            if let Err(e) = res {
+                item.success = false;
+                info!("Masking statement failed for {}.{}: {}", item.table_name, item.column_name, e);
+            }
+        }
+    }
+
     let generated_script = items
         .iter()
         .map(|i| {
@@ -177,7 +202,7 @@ pub async fn execute_data_masking(
         .collect::<Vec<_>>()
         .join("\n\n");
 
-    let total_columns_masked = items.len();
+    let total_columns_masked = items.iter().filter(|i| i.success).count();
 
     Ok(DataMaskReport {
         database_name: target_db.to_string(),

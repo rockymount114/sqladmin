@@ -21,6 +21,8 @@ pub fn build_backup_query(opts: &BackupOptions) -> String {
     parts.push(format!("TO DISK = N'{}'", opts.backup_file));
 
     let mut with_clauses = Vec::new();
+    with_clauses.push("FORMAT".to_string());
+    with_clauses.push("INIT".to_string());
 
     if opts.backup_type == BackupType::Differential {
         with_clauses.push("DIFFERENTIAL".to_string());
@@ -97,8 +99,8 @@ pub async fn execute_backup(
 
     match connect_db(conn_config).await {
         Ok(mut client) => {
-            let res = match client.query(&query, &[]).await {
-                Ok(stream) => stream.into_first_result().await.map(|_| ()),
+            let res = match client.simple_query(&query).await {
+                Ok(stream) => stream.into_results().await.map(|_| ()),
                 Err(e) => Err(e),
             };
             let elapsed = start_time.elapsed().as_secs_f64();
@@ -111,8 +113,8 @@ pub async fn execute_backup(
                     let verify_msg = if opts.checksum {
                         let verify_query =
                             format!("RESTORE VERIFYONLY FROM DISK = N'{}'", opts.backup_file);
-                        let verify_res = match client.query(&verify_query, &[]).await {
-                            Ok(stream) => stream.into_first_result().await.map(|_| ()),
+                        let verify_res = match client.simple_query(&verify_query).await {
+                            Ok(stream) => stream.into_results().await.map(|_| ()),
                             Err(e) => Err(e),
                         };
                         if let Err(e) = verify_res {

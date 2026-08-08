@@ -470,7 +470,7 @@ pub struct CloneArgs {
     pub target: String,
 
     /// Automatically run PII data masking on target database
-    #[arg(long, default_value_t = true)]
+    #[arg(long)]
     pub auto_mask: bool,
 
     /// Automatically shrink target transaction log file

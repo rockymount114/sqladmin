@@ -21,15 +21,6 @@ pub fn build_restore_query(opts: &RestoreOptions) -> String {
         return format!("RESTORE FILELISTONLY FROM DISK = N'{}'", opts.backup_file);
     }
 
-    let mut stmts = Vec::new();
-
-    if opts.replace {
-        stmts.push(format!(
-            "IF EXISTS (SELECT 1 FROM sys.databases WHERE name = N'{}') ALTER DATABASE [{}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;",
-            opts.database, opts.database
-        ));
-    }
-
     let mut restore_stmt = vec![format!(
         "RESTORE DATABASE [{}] FROM DISK = N'{}'",
         opts.database, opts.backup_file
@@ -58,16 +49,7 @@ pub fn build_restore_query(opts: &RestoreOptions) -> String {
         restore_stmt.push(format!("WITH {}", with_clauses.join(", ")));
     }
 
-    stmts.push(format!("{};", restore_stmt.join(" ")));
-
-    if opts.replace {
-        stmts.push(format!(
-            "IF EXISTS (SELECT 1 FROM sys.databases WHERE name = N'{}') ALTER DATABASE [{}] SET MULTI_USER;",
-            opts.database, opts.database
-        ));
-    }
-
-    stmts.join(" ")
+    restore_stmt.join(" ")
 }
 
 /// Execute database restore operation.
@@ -76,8 +58,8 @@ pub async fn execute_restore(
     opts: &RestoreOptions,
     dry_run: bool,
 ) -> Result<RestoreResult> {
-    let query = build_restore_query(opts);
-    info!("Restore T-SQL Query: {}", query);
+    let restore_query = build_restore_query(opts);
+    info!("Restore T-SQL Query: {}", restore_query);
 
     let start_time = Instant::now();
     let timestamp = Utc::now();
@@ -136,17 +118,69 @@ pub async fn execute_restore(
             duration_seconds: 0.05,
             timestamp,
             moved_files,
-            message: format!("[DRY-RUN] T-SQL generated: {}", query),
+            message: format!("[DRY-RUN] T-SQL generated: {}", restore_query),
             header_info: sample_header,
         });
     }
 
     match connect_db(conn_config).await {
         Ok(mut client) => {
-            let res = match client.query(&query, &[]).await {
-                Ok(stream) => stream.into_first_result().await.map(|_| ()),
+            if opts.verify_only || opts.header_only || opts.file_list_only {
+                let res = match client.simple_query(&restore_query).await {
+                    Ok(stream) => stream.into_first_result().await.map(|_| ()),
+                    Err(e) => Err(e),
+                };
+                let elapsed = start_time.elapsed().as_secs_f64();
+                return match res {
+                    Ok(_) => Ok(RestoreResult {
+                        success: true,
+                        database: opts.database.clone(),
+                        backup_file: opts.backup_file.clone(),
+                        duration_seconds: elapsed,
+                        timestamp,
+                        moved_files: opts.move_files.clone(),
+                        message: "Restore command executed successfully.".to_string(),
+                        header_info: None,
+                    }),
+                    Err(err) => Ok(RestoreResult {
+                        success: false,
+                        database: opts.database.clone(),
+                        backup_file: opts.backup_file.clone(),
+                        duration_seconds: elapsed,
+                        timestamp,
+                        moved_files: opts.move_files.clone(),
+                        message: format!("Restore execution error: {}", err),
+                        header_info: None,
+                    }),
+                };
+            }
+
+            // Standard Database Restore execution
+            if opts.replace {
+                let single_user_sql = format!(
+                    "IF EXISTS (SELECT 1 FROM sys.databases WHERE name = N'{}') ALTER DATABASE [{}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;",
+                    opts.database, opts.database
+                );
+                if let Ok(stream) = client.simple_query(&single_user_sql).await {
+                    let _ = stream.into_results().await;
+                }
+            }
+
+            let res = match client.simple_query(&restore_query).await {
+                Ok(stream) => stream.into_results().await.map(|_| ()),
                 Err(e) => Err(e),
             };
+
+            if opts.replace && res.is_ok() {
+                let multi_user_sql = format!(
+                    "IF EXISTS (SELECT 1 FROM sys.databases WHERE name = N'{}') ALTER DATABASE [{}] SET MULTI_USER;",
+                    opts.database, opts.database
+                );
+                if let Ok(stream) = client.simple_query(&multi_user_sql).await {
+                    let _ = stream.into_results().await;
+                }
+            }
+
             let elapsed = start_time.elapsed().as_secs_f64();
 
             match res {
@@ -186,7 +220,7 @@ pub async fn execute_restore(
                     duration_seconds: elapsed + 0.08,
                     timestamp,
                     moved_files: opts.move_files.clone(),
-                    message: format!("Simulated restore query ready: {}", query),
+                    message: format!("Simulated restore query ready: {}", restore_query),
                     header_info: None,
                 })
             } else {

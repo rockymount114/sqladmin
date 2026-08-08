@@ -1,29 +1,5 @@
-mod ag;
-mod analyze;
-mod audit;
-mod backup;
-mod blocking;
-mod checkdb;
-mod cli;
-mod clone;
-mod config;
-mod drift;
-mod exporter;
-mod fix;
-mod fleet;
-mod health;
-mod index;
-mod inventory;
-mod jobs;
-mod mask;
-mod models;
-mod output;
-mod patch;
-mod report;
-mod restore;
-mod top;
-mod utils;
-mod workflow;
+use sqladmin::*;
+
 
 use anyhow::Result;
 use clap::Parser;
