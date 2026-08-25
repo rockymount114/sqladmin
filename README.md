@@ -30,6 +30,7 @@
 
 ### Prerequisites
 - Rust 1.80+ (`rustc` & `cargo`)
+- Linux/macOS/Windows, SQL Server connectivity
 
 ### Build from Source
 
@@ -41,26 +42,26 @@ cd sqladmin
 # Build optimized release binary
 cargo build --release
 
-# Run the newly compiled binary directly:
+# The binary is compiled to ./target/release/sqladmin (NOT ./sqladmin)
 ./target/release/sqladmin --version
-./target/release/sqladmin ag
+./target/release/sqladmin --help
 
-# To update your system $PATH so running plain 'sqladmin' uses the new build:
+# Make `sqladmin` available everywhere (choose one):
+# Option A: Install to ~/.cargo/bin (recommended for dev)
 cargo install --path .
-# OR:
-sudo cp target/release/sqladmin /usr/local/bin/
-
-
-# if you haven't install rust cargo, recommended: install rustup (gets you the latest cargo)
-# The apt version is old (1.75.0) and that message is from Ubuntu 20.04. Rustup will give you 1.8x+.
-
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
-#Pick 1) Proceed with standard installation, then activate it for your current shell:
-
+# then reload shell env
 source "$HOME/.cargo/env"
-cargo --version
+sqladmin --version
 
+# Option B: Install system-wide
+sudo cp target/release/sqladmin /usr/local/bin/
+sqladmin --version
+
+# Option C: Temporary alias for current shell
+alias sqladmin="$(pwd)/target/release/sqladmin"
 ```
+
+> If `cargo` is not found after installing Rust, run `source "$HOME/.cargo/env"` or log out/in.
 
 ---
 
@@ -365,6 +366,96 @@ Every command supports standard enterprise output choices:
 
 ---
 
+## Troubleshooting
+
+### 1. `cargo: command not found`
+
+On Ubuntu 20.04, `apt install cargo` is very old (1.75.0). Use rustup for latest Rust 1.80+:
+
+```bash
+# Install rustup (official)
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+# Choose 1) Proceed with standard installation
+
+# Activate in current shell
+source "$HOME/.cargo/env"
+cargo --version
+rustc --version
+
+# Build again
+cargo build --release
+```
+
+Alternative quick install (older version):
+```bash
+sudo apt update
+sudo apt install cargo build-essential pkg-config -y
+```
+
+### 2. Binary builds but `sqladmin: command not found`
+
+After `cargo build --release`, the binary is at:
+```
+./target/release/sqladmin
+```
+**NOT** `./sqladmin` in the project root. Linux does not search current directory for commands unless you prefix with `./`.
+
+```bash
+# Wrong (from ~/sqladmin):
+./sqladmin config show
+# => -bash: ./sqladmin: No such file or directory
+
+# Correct (from ~/sqladmin):
+./target/release/sqladmin config show
+./target/release/sqladmin --version
+ls -lh target/release/sqladmin
+
+# If you cd into target/release:
+cd target/release
+./sqladmin --version   # need ./
+sqladmin --version     # fails unless installed to PATH
+```
+
+To install to PATH:
+
+```bash
+cargo install --path .   # installs to ~/.cargo/bin/
+# or
+sudo cp target/release/sqladmin /usr/local/bin/
+```
+
+### 3. `./sqladmin.toml: Permission denied`
+
+`sqladmin.toml` is a config file, not an executable. Don't try to run it.
+
+```bash
+# Wrong
+./sqladmin.toml
+chmod +x sqladmin.toml
+
+# Correct
+cat sqladmin.toml
+./target/release/sqladmin config show
+nano sqladmin.toml
+```
+
+### 4. `target/` build artifacts explanation
+
+When you see this after build:
+
+```
+target/release/
+├── build/
+├── deps/
+├── libsqladmin.rlib
+├── sqladmin*  (executable - this is your binary)
+└── ...
+```
+
+The file with `*` and `rwxrwxr-x` is the runnable binary. `*.d` and `*.rlib` are intermediate build artifacts.
+
+---
+
 ## Development & Testing
 
 Run unit tests, formatting check, and lints:
@@ -380,3 +471,4 @@ cargo test
 ## License
 
 Distributed under the MIT License. See `LICENSE` for details.
+Repo at https://github.com/rockymount114/sqladmin
