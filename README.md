@@ -49,6 +49,17 @@ cargo build --release
 cargo install --path .
 # OR:
 sudo cp target/release/sqladmin /usr/local/bin/
+
+
+# if you haven't install rust cargo, recommended: install rustup (gets you the latest cargo)
+# The apt version is old (1.75.0) and that message is from Ubuntu 20.04. Rustup will give you 1.8x+.
+
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+#Pick 1) Proceed with standard installation, then activate it for your current shell:
+
+source "$HOME/.cargo/env"
+cargo --version
+
 ```
 
 ---
