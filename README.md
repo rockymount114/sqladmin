@@ -35,7 +35,7 @@
 
 ```bash
 # Clone repository
-git clone https://github.com/your-org/sqladmin.git
+git clone https://github.com/rockymount114/sqladmin.git
 cd sqladmin
 
 # Build optimized release binary
